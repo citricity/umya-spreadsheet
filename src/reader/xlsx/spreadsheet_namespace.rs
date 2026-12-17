@@ -9,7 +9,7 @@ use quick_xml::{
 use crate::helper::const_str::SHEET_MAIN_NS;
 
 /// Supplies the legacy readers of `SpreadsheetML` parts (worksheets, the
-/// workbook and the shared string table) with their unqualified element names
+/// workbook, the shared string table and the stylesheet) with their unqualified element names
 /// after resolving the namespace, so a part that binds it to a prefix reads
 /// like one using the default namespace. Buffering one event bounds the
 /// adapter's additional memory while parsing the stored part. Foreign default

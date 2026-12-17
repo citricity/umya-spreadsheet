@@ -11,6 +11,7 @@ use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 const SHEET_MAIN_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const WORKBOOK_PART: &str = "xl/workbook.xml";
 const SHARED_STRINGS_PART: &str = "xl/sharedStrings.xml";
+const STYLES_PART: &str = "xl/styles.xml";
 
 /// A two-sheet workbook whose text is all in the shared string table, with a
 /// sheet-scoped defined name, saved by this crate's writer.
@@ -20,6 +21,9 @@ fn source_workbook() -> Vec<u8> {
     let summary = book.get_sheet_mut(&0).unwrap();
     summary.get_cell_mut("A1").set_value("Quarterly report");
     summary.get_cell_mut("B2").set_value_number(240);
+    let style = summary.get_style_mut("B2");
+    style.get_font_mut().set_bold(true);
+    style.get_number_format_mut().set_format_code("#,##0.00");
     book.new_sheet("Data").unwrap();
     let data = book.get_sheet_by_name_mut("Data").unwrap();
     data.get_cell_mut("A1").set_value("Region");
@@ -118,6 +122,19 @@ fn assert_contents(book: &umya_spreadsheet::Spreadsheet) {
         summary.get_cell("B2").unwrap().get_value_number(),
         Some(240.0)
     );
+    let style = summary.get_style("B2");
+    assert_eq!(
+        style.get_font().map(|font| *font.get_bold()),
+        Some(true),
+        "the stylesheet's font must survive"
+    );
+    assert_eq!(
+        style
+            .get_number_format()
+            .map(|format| format.get_format_code()),
+        Some("#,##0.00"),
+        "the stylesheet's number format must survive"
+    );
     let data = book.get_sheet_by_name("Data").unwrap();
     assert_eq!(data.get_cell("A1").unwrap().get_value(), "Region");
     assert_eq!(data.get_cell("A2").unwrap().get_value(), "North & South");
@@ -162,6 +179,14 @@ fn prefixed_shared_strings_part_preserves_text() {
 }
 
 #[test]
-fn long_prefix_on_both_parts_preserves_contents() {
-    assert_reads(&[WORKBOOK_PART, SHARED_STRINGS_PART], "spreadsheet");
+fn long_prefix_on_all_parts_preserves_contents() {
+    assert_reads(
+        &[WORKBOOK_PART, SHARED_STRINGS_PART, STYLES_PART],
+        "spreadsheet",
+    );
+}
+
+#[test]
+fn prefixed_styles_part_preserves_formatting() {
+    assert_reads(&[STYLES_PART], "x");
 }
