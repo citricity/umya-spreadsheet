@@ -1,4 +1,5 @@
 use crate::helper::const_str::*;
+use crate::reader::driver::join_paths;
 use crate::structs::raw::RawFile;
 use crate::structs::raw::RawRelationships;
 use crate::structs::WriterManager;
@@ -40,9 +41,16 @@ impl RawWorksheet {
 
     #[inline]
     pub(crate) fn get_worksheet_relationships(&self) -> Option<&RawRelationships> {
-        self.get_relationships_list()
-            .iter()
-            .find(|&relationships| relationships.get_file_target().starts_with(PKG_SHEET_RELS))
+        // The sheet's own relationships part. A chartsheet keeps it under
+        // `xl/chartsheets/_rels`, not `xl/worksheets/_rels`.
+        let own = join_paths(
+            &self.get_worksheet_file().get_path(),
+            &self.get_worksheet_file().make_rel_name(),
+        );
+        self.get_relationships_list().iter().find(|&relationships| {
+            relationships.get_file_target() == own
+                || relationships.get_file_target().starts_with(PKG_SHEET_RELS)
+        })
     }
 
     pub(crate) fn get_drawing_relationships(&self) -> Option<&RawRelationships> {
