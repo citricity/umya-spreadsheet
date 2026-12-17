@@ -6,12 +6,12 @@ use quick_xml::{
     NsReader, Writer,
 };
 
-use crate::helper::const_str::SHEET_MAIN_NS;
+use crate::helper::const_str::{SHEET_MAIN_NS, SHEET_MAIN_STRICT_NS};
 
 /// Supplies the legacy readers of `SpreadsheetML` parts (worksheets, the
 /// workbook, the shared string table and the stylesheet) with their unqualified element names
-/// after resolving the namespace, so a part that binds it to a prefix reads
-/// like one using the default namespace. Buffering one event bounds the
+/// after resolving the namespace (transitional or Strict), so a part that
+/// binds it to a prefix reads like one using the default namespace. Buffering one event bounds the
 /// adapter's additional memory while parsing the stored part. Foreign default
 /// namespaces receive an internal prefix so the legacy parser cannot confuse
 /// their local names with `SpreadsheetML` elements. This view is only used for
@@ -43,7 +43,11 @@ impl<R: BufRead> SpreadsheetNamespaceReader<R> {
             .reader
             .read_resolved_event_into(&mut self.input)
             .map_err(io::Error::other)?;
-        let is_spreadsheet = namespace == ResolveResult::Bound(Namespace(SHEET_MAIN_NS.as_bytes()));
+        // Strict OOXML packages bind SpreadsheetML to its own URI; Excel reads
+        // them like transitional ones.
+        let is_spreadsheet = [SHEET_MAIN_NS, SHEET_MAIN_STRICT_NS]
+            .iter()
+            .any(|uri| namespace == ResolveResult::Bound(Namespace(uri.as_bytes())));
         let event = match event {
             Event::Start(mut element) if is_spreadsheet && element.name().prefix().is_some() => {
                 let name = element.local_name().as_ref().to_vec();

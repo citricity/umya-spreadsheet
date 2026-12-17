@@ -59,6 +59,7 @@ pub(crate) const SHARED_STRINGS_NS: &str =
 pub(crate) const SHEET_DRAWING_NS: &str =
     "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
 pub(crate) const SHEET_MAIN_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+pub(crate) const SHEET_MAIN_STRICT_NS: &str = "http://purl.oclc.org/ooxml/spreadsheetml/main";
 pub(crate) const SHEET_MS_MAIN_NS: &str =
     "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
 pub(crate) const SHEET_MS_REVISION_NS: &str =

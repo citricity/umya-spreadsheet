@@ -1,6 +1,7 @@
-//! The workbook and shared-string parts may bind SpreadsheetML to a prefix, as
-//! worksheets may (`worksheet_namespaces.rs`). Excel for Mac and Windows read
-//! both forms alike (developer0hye/office2pdf#2518).
+//! The workbook, shared-string and style parts may bind SpreadsheetML to a
+//! prefix, as worksheets may (`worksheet_namespaces.rs`), and a Strict OOXML
+//! package binds it to the Strict URI. Excel for Mac and Windows read all of
+//! these forms alike (developer0hye/office2pdf#2518).
 
 use std::io::{Cursor, Read, Write};
 
@@ -189,4 +190,58 @@ fn long_prefix_on_all_parts_preserves_contents() {
 #[test]
 fn prefixed_styles_part_preserves_formatting() {
     assert_reads(&[STYLES_PART], "x");
+}
+
+/// `source_workbook` saved as Strict OOXML: every part binds SpreadsheetML and
+/// the officeDocument relationships to their Strict URIs, as Excel's "Strict
+/// Open XML Spreadsheet" format does. Excel reads it like the transitional
+/// form, whether or not the elements are prefixed.
+fn strict_workbook(prefix: Option<&str>) -> Vec<u8> {
+    const RELATIONSHIPS_NS: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let mut input = ZipArchive::new(Cursor::new(source_workbook())).unwrap();
+    let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..input.len() {
+        let mut part = input.by_index(index).unwrap();
+        let name = part.name().unwrap().to_string();
+        let mut bytes = Vec::new();
+        part.read_to_end(&mut bytes).unwrap();
+        let spreadsheet_part = [WORKBOOK_PART, SHARED_STRINGS_PART, STYLES_PART]
+            .contains(&name.as_str())
+            || name.starts_with("xl/worksheets/sheet");
+        if let (Some(prefix), true) = (prefix, spreadsheet_part) {
+            bytes = rewrite(&bytes, prefix);
+        }
+        if name.ends_with(".xml") || name.ends_with(".rels") {
+            bytes = String::from_utf8(bytes)
+                .unwrap()
+                .replace(
+                    SHEET_MAIN_NS,
+                    "http://purl.oclc.org/ooxml/spreadsheetml/main",
+                )
+                .replace(
+                    RELATIONSHIPS_NS,
+                    "http://purl.oclc.org/ooxml/officeDocument/relationships",
+                )
+                .into_bytes();
+        }
+        output
+            .start_file(name, SimpleFileOptions::default())
+            .unwrap();
+        output.write_all(&bytes).unwrap();
+    }
+    output.finish().unwrap().into_inner()
+}
+
+#[test]
+fn strict_workbook_preserves_contents() {
+    for prefix in [None, Some("x")] {
+        let bytes = strict_workbook(prefix);
+        for with_sheet_read in [false, true] {
+            let mut book =
+                reader::xlsx::read_reader(Cursor::new(bytes.clone()), with_sheet_read).unwrap();
+            book.read_sheet_collection();
+            assert_contents(&book);
+        }
+    }
 }
