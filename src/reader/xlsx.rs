@@ -27,6 +27,7 @@ mod jsa_project_bin;
 mod pivot_table;
 mod rels;
 mod shared_strings;
+mod spreadsheet_namespace;
 mod styles;
 pub(crate) mod table;
 mod theme;
@@ -36,7 +37,6 @@ pub(crate) mod vml_drawing;
 mod workbook;
 mod workbook_rels;
 pub(crate) mod worksheet;
-mod worksheet_namespace;
 
 /// read spreadsheet from arbitrary reader.
 /// # Arguments

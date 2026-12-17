@@ -8,13 +8,15 @@ use quick_xml::{
 
 use crate::helper::const_str::SHEET_MAIN_NS;
 
-/// Supplies the legacy worksheet sub-readers with their unqualified element
-/// names after resolving `SpreadsheetML` namespaces. Buffering one event bounds
-/// the adapter's additional memory while parsing the stored worksheet bytes.
-/// Foreign default namespaces receive an internal prefix so the legacy parser
-/// cannot confuse their local names with worksheet elements. This view is only
-/// used for parsing; the stored source XML is unchanged.
-pub(super) struct WorksheetNamespaceReader<R> {
+/// Supplies the legacy readers of `SpreadsheetML` parts (worksheets, the
+/// workbook and the shared string table) with their unqualified element names
+/// after resolving the namespace, so a part that binds it to a prefix reads
+/// like one using the default namespace. Buffering one event bounds the
+/// adapter's additional memory while parsing the stored part. Foreign default
+/// namespaces receive an internal prefix so the legacy parser cannot confuse
+/// their local names with `SpreadsheetML` elements. This view is only used for
+/// parsing; the stored source XML is unchanged.
+pub(super) struct SpreadsheetNamespaceReader<R> {
     reader: NsReader<R>,
     input: Vec<u8>,
     output: Vec<u8>,
@@ -22,7 +24,7 @@ pub(super) struct WorksheetNamespaceReader<R> {
     finished: bool,
 }
 
-impl<R: BufRead> WorksheetNamespaceReader<R> {
+impl<R: BufRead> SpreadsheetNamespaceReader<R> {
     pub(super) fn new(source: R) -> Self {
         Self {
             reader: NsReader::from_reader(source),
@@ -105,7 +107,7 @@ impl<R: BufRead> WorksheetNamespaceReader<R> {
     }
 }
 
-impl<R: BufRead> BufRead for WorksheetNamespaceReader<R> {
+impl<R: BufRead> BufRead for SpreadsheetNamespaceReader<R> {
     fn fill_buf(&mut self) -> io::Result<&[u8]> {
         while self.position == self.output.len() && !self.finished {
             self.next_event()?;
@@ -118,7 +120,7 @@ impl<R: BufRead> BufRead for WorksheetNamespaceReader<R> {
     }
 }
 
-impl<R: BufRead> Read for WorksheetNamespaceReader<R> {
+impl<R: BufRead> Read for SpreadsheetNamespaceReader<R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if buffer.is_empty() {
             return Ok(0);
@@ -140,7 +142,7 @@ mod tests {
         let xml = format!(
             r#"<s:worksheet xmlns:s="{SHEET_MAIN_NS}"><s:sheetData><s:row r="1"><s:c r="A1"><s:v>7</s:v></s:c></s:row><s:row xmlns:s="urn:foreign" r="2"><s:c/></s:row><alias:row xmlns:alias="{SHEET_MAIN_NS}" r="3"/></s:sheetData><s:headerFooter><s:oddHeader>&amp;CResearch &amp; Development<![CDATA[<literal>]]></s:oddHeader></s:headerFooter></s:worksheet>"#
         );
-        let mut reader = WorksheetNamespaceReader::new(xml.as_bytes());
+        let mut reader = SpreadsheetNamespaceReader::new(xml.as_bytes());
         let mut normalized = String::new();
         reader.read_to_string(&mut normalized).unwrap();
         assert!(normalized.contains("<row r=\"1\"><c r=\"A1\"><v>7</v></c></row>"));
@@ -156,7 +158,7 @@ mod tests {
             r#"<s:worksheet xmlns:s="{SHEET_MAIN_NS}"><s:sheetData><s:row r="1"/><row xmlns="urn:foreign" r="2"/><s:row r="3"/></s:sheetData></s:worksheet>"#
         );
         let mut reader =
-            quick_xml::Reader::from_reader(WorksheetNamespaceReader::new(xml.as_bytes()));
+            quick_xml::Reader::from_reader(SpreadsheetNamespaceReader::new(xml.as_bytes()));
         let mut buffer = Vec::new();
         let mut rows = Vec::new();
         loop {
@@ -185,7 +187,7 @@ mod tests {
             "<s:worksheet xmlns:s=\"{SHEET_MAIN_NS}\"><s:sheetData>{}</s:sheetData></s:worksheet>",
             "<s:row r=\"1\"><s:c r=\"A1\"><s:v>1</s:v></s:c></s:row>".repeat(20_000),
         );
-        let mut reader = WorksheetNamespaceReader::new(io::Cursor::new(xml.as_bytes()));
+        let mut reader = SpreadsheetNamespaceReader::new(io::Cursor::new(xml.as_bytes()));
         assert!(reader.fill_buf().unwrap().starts_with(b"<worksheet "));
         assert!(reader.reader.get_ref().position() < 256);
         assert!(reader.input.len() < 256);

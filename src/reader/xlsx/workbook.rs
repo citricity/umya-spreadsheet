@@ -18,7 +18,8 @@ pub(crate) fn read<R: io::Read + io::Seek>(
     arv: &mut zip::read::ZipArchive<R>,
 ) -> result::Result<Spreadsheet, XlsxError> {
     let r = io::BufReader::new(zip_by_name(arv, PKG_WORKBOOK)?);
-    let mut reader = Reader::from_reader(r);
+    let mut reader =
+        Reader::from_reader(super::spreadsheet_namespace::SpreadsheetNamespaceReader::new(r));
     reader.config_mut().trim_text(true);
     let mut spreadsheet = Spreadsheet::default();
 
