@@ -211,7 +211,12 @@ pub(crate) fn read(
             }
             b"hyperlink" => {
                 let (coor, hyperlink) = get_hyperlink(e, raw_data_of_worksheet.get_worksheet_relationships());
-                worksheet.get_cell_mut(coor).set_hyperlink(hyperlink);
+                // A hyperlink names a cell; it must not invent a `<col>` or
+                // `<row>` for it, which would print at umya's own default
+                // width instead of the sheet's.
+                worksheet
+                    .get_cell_mut_keeping_dimensions(coor)
+                    .set_hyperlink(hyperlink);
             }
             b"printOptions" => {
                 worksheet

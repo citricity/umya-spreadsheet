@@ -274,6 +274,24 @@ impl Worksheet {
             .get_mut((col, row), &row_dimenshon, &col_dimenshon)
     }
 
+    /// Like [`Worksheet::get_cell_mut`], but takes the new cell's style from
+    /// the existing row and column dimensions without creating either: for
+    /// the reader, where a dimension the file never declared would change
+    /// the column's width or the row's height.
+    pub(crate) fn get_cell_mut_keeping_dimensions<T>(&mut self, coordinate: T) -> &mut Cell
+    where
+        T: Into<CellCoordinates>,
+    {
+        let CellCoordinates { col, row } = coordinate.into();
+        let row_dimension = self.get_row_dimension(&row).cloned().unwrap_or_default();
+        let col_dimension = self
+            .get_column_dimension_by_number(&col)
+            .cloned()
+            .unwrap_or_default();
+        self.cell_collection
+            .get_mut((col, row), &row_dimension, &col_dimension)
+    }
+
     #[inline]
     pub fn get_collection_by_column(&self, column_num: &u32) -> Vec<&Cell> {
         self.cell_collection
