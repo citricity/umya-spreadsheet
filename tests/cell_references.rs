@@ -61,3 +61,13 @@ fn lazily_read_cells_use_the_same_positions() {
     assert_eq!(cells.get_cell_value((2, 2)).get_value(), "7");
     assert_eq!(cells.get_cell_value((1, 2)).get_value(), "a2");
 }
+
+#[test]
+fn inline_rich_text_keeps_every_run_and_skips_phonetic_text() {
+    let book = read(
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><r><rPr><b/></rPr><t>first </t></r><r><t>second</t></r></is></c><c r="B1" t="inlineStr"><is><t>base</t><rPh sb="0" eb="1"><t>guide</t></rPh></is></c></row>"#,
+        true,
+    );
+    assert_eq!(value(&book, "A1"), "first second");
+    assert_eq!(value(&book, "B1"), "base");
+}

@@ -429,13 +429,19 @@ impl Cell {
                         obj.set_attributes(reader, e, false, &cell_reference, formula_shared_list);
                         self.cell_value.set_formula_obj(obj);
                     }
+                    // Phonetic guide text is not printed; skip the whole <rPh>.
+                    b"rPh" => {
+                        let mut skip = Vec::new();
+                        let _ = reader.read_to_end_into(e.name(), &mut skip);
+                    }
                     b"t" => {
                         // read_text_into returns the raw content, so leading and
                         // trailing spaces survive without toggling trim_text.
+                        // An inline string's rich runs each carry a <t>: join them.
                         let mut buf = Vec::new();
-                        string_value = crate::helper::utils::unescape_xml_text(
+                        string_value.push_str(&crate::helper::utils::unescape_xml_text(
                             &reader.read_text_into(e.name(), &mut buf).unwrap(),
-                        );
+                        ));
                     }
                     // Some writers wrap an inline string's <is> in <v>. Leave
                     // that <v> unread so the nested <is><t> is parsed below.
