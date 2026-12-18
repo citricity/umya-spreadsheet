@@ -6,6 +6,8 @@ mod percentage_formater;
 
 use std::borrow::Cow;
 
+pub use mask_formater::format_general;
+
 use crate::helper::date::*;
 use crate::structs::Color;
 use crate::structs::NumberingFormat;
@@ -71,8 +73,11 @@ pub fn to_formatted_string<S: AsRef<str>, P: AsRef<str>>(value: S, format: P) ->
     // is numeric
     match &value.parse::<f64>() {
         // convert value
+        // Excel's General shows at most 11 characters plus the sign; the
+        // renderer can shorten it further to fit the column.
         Ok(val) if format == NumberingFormat::FORMAT_GENERAL => {
-            return val.to_string();
+            let cap = 11 + usize::from(*val < 0.0);
+            return format_general(*val, cap).unwrap_or_else(|| val.to_string());
         }
         Ok(_) if format == NumberingFormat::FORMAT_TEXT => return value.to_string(),
         Err(_) => return value.to_string(),
@@ -509,6 +514,24 @@ fn test_out_of_range_date_serials_print_hashes() {
     assert_eq!(to_formatted_string("1000000000", "m/d/yy;@"), "########");
     assert_eq!(to_formatted_string("1e300", "m/d/yy;@"), "########");
     assert_eq!(to_formatted_string("-5", "yyyy-mm-dd"), "########");
+}
+
+#[test]
+fn test_general_is_capped_at_eleven_characters() {
+    assert_eq!(
+        to_formatted_string("0.3333333333333333", "General"),
+        "0.333333333"
+    );
+    assert_eq!(to_formatted_string("0.30000000000000004", "General"), "0.3");
+    assert_eq!(
+        to_formatted_string("123456789012", "General"),
+        "1.23457E+11"
+    );
+    assert_eq!(
+        to_formatted_string("-123456789012", "General"),
+        "-1.23457E+11"
+    );
+    assert_eq!(to_formatted_string("42", "General"), "42");
 }
 
 #[test]

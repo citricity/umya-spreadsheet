@@ -1,7 +1,8 @@
 //! A placeholder-by-placeholder number formatter for the format shapes the
 //! regex-based formatter cannot express: scientific notation, fractions with
 //! a digit limit, and integer masks with literals or zero padding between
-//! the digits (`000-00-0000`, `00\ 00\ 00`).
+//! the digits (`000-00-0000`, `00\ 00\ 00`). It also formats `General` the
+//! way Excel does.
 
 use super::number_formater::{group_thousands, round_decimal_string};
 
@@ -560,9 +561,159 @@ fn format_fraction(magnitude: f64, tokens: &[Token]) -> Option<String> {
     Some(out)
 }
 
+/// Excel's `General` display of a number in at most `max_chars` characters
+/// (the minus sign included), or `None` when it cannot fit.
+///
+/// A number whose integer part fits prints in fixed notation, rounded to the
+/// decimals that fit; a larger one prints in scientific notation
+/// (`1.23457E+11`). Below 1, fixed notation wins unless scientific shows more
+/// significant digits (`0.0001` but `1.23457E-05`). Excel caps a cell's
+/// `General` text at 11 characters plus the sign.
+pub fn format_general(value: f64, max_chars: usize) -> Option<String> {
+    if !value.is_finite() {
+        return None;
+    }
+    if value == 0.0 {
+        return Some("0".to_string());
+    }
+    let sign = if value < 0.0 { "-" } else { "" };
+    let budget = max_chars.checked_sub(sign.len())?;
+    if budget == 0 {
+        return None;
+    }
+    let magnitude = value.abs();
+    let decimal = magnitude.to_string();
+    let leading = leading_exponent(&decimal);
+    let fixed = general_fixed(&decimal, budget);
+    let scientific = general_scientific(&decimal, leading, budget);
+    let chosen = if magnitude >= 1.0 {
+        fixed.or(scientific)
+    } else {
+        match (fixed, scientific) {
+            (Some(f), Some(s)) => {
+                if significant_digits(&s) > significant_digits(&f) {
+                    Some(s)
+                } else {
+                    Some(f)
+                }
+            }
+            (f, s) => f.or(s),
+        }
+    }?;
+    Some(format!("{sign}{chosen}"))
+}
+
+/// Count the significant digits of a General string (mantissa only).
+fn significant_digits(text: &str) -> usize {
+    let mantissa = text.split('E').next().unwrap_or(text);
+    mantissa
+        .chars()
+        .filter(char::is_ascii_digit)
+        .skip_while(|c| *c == '0')
+        .count()
+}
+
+fn trim_decimal_zeros(text: &str) -> String {
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        text.to_string()
+    }
+}
+
+fn general_fixed(decimal: &str, budget: usize) -> Option<String> {
+    let int_len = decimal.split('.').next().unwrap_or(decimal).len();
+    if int_len > budget {
+        return None;
+    }
+    let decimals = budget.saturating_sub(int_len + 1);
+    let rounded = trim_decimal_zeros(&round_decimal_string(decimal, decimals));
+    (rounded.len() <= budget).then_some(rounded)
+}
+
+fn general_scientific(decimal: &str, leading: i32, budget: usize) -> Option<String> {
+    let mut exponent = leading;
+    let exponent_text =
+        |e: i32| format!("E{}{:02}", if e < 0 { '-' } else { '+' }, e.unsigned_abs());
+    // Mantissa "d" or "d.ddd", at most 6 significant digits.
+    let room = budget.checked_sub(exponent_text(exponent).len() + 1)?;
+    let decimals = if room >= 2 { (room - 1).min(5) } else { 0 };
+    let mut mantissa = round_decimal_string(&shift_decimal(decimal, -exponent), decimals);
+    if mantissa.split('.').next().unwrap_or("").len() > 1 {
+        exponent += 1;
+        mantissa = round_decimal_string(&shift_decimal(decimal, -exponent), decimals);
+    }
+    let text = format!(
+        "{}{}",
+        trim_decimal_zeros(&mantissa),
+        exponent_text(exponent)
+    );
+    (text.len() <= budget).then_some(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn general_matches_excel_in_a_wide_column() {
+        let cases = [
+            (1.0 / 3.0, "0.333333333"),
+            (2.0 / 3.0, "0.666666667"),
+            (123456789012.0, "1.23457E+11"),
+            (12345678901.0, "12345678901"),
+            (1e20, "1E+20"),
+            (1.2345678e-05, "1.23457E-05"),
+            (0.0001, "0.0001"),
+            (1e-5, "0.00001"),
+            (1e-7, "0.0000001"),
+            (0.00012345678, "0.000123457"),
+            (1e-10, "1E-10"),
+            (12345678.123456789, "12345678.12"),
+            (99999.99999999, "100000"),
+            (0.30000000000000004, "0.3"),
+            (-1.0 / 3.0, "-0.333333333"),
+            (-123456789012.0, "-1.23457E+11"),
+            (1234.5678, "1234.5678"),
+            (1e15, "1E+15"),
+            (123456789012345.0, "1.23457E+14"),
+            (99999999999.9, "1E+11"),
+            (100.0, "100"),
+            (-1e-7, "-0.0000001"),
+        ];
+        for (value, expected) in cases {
+            let cap = 11 + usize::from(value < 0.0);
+            assert_eq!(
+                format_general(value, cap).as_deref(),
+                Some(expected),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn general_shortens_to_fit_a_narrow_column() {
+        // Windows Excel, Calibri 11, default-width column (7 characters).
+        assert_eq!(format_general(1.0 / 3.0, 7).as_deref(), Some("0.33333"));
+        assert_eq!(
+            format_general(123456789012.0, 7).as_deref(),
+            Some("1.2E+11")
+        );
+        assert_eq!(format_general(12345678.0, 7).as_deref(), Some("1.2E+07"));
+        assert_eq!(format_general(1.2345678e-05, 7).as_deref(), Some("1.2E-05"));
+        assert_eq!(format_general(1e-6, 7).as_deref(), Some("1E-06"));
+        assert_eq!(format_general(0.00012345678, 7).as_deref(), Some("0.00012"));
+        assert_eq!(format_general(1234.5678, 7).as_deref(), Some("1234.57"));
+        // Five characters.
+        assert_eq!(format_general(123456789012.0, 5).as_deref(), Some("1E+11"));
+        assert_eq!(format_general(0.0001, 5).as_deref(), Some("1E-04"));
+        assert_eq!(format_general(1234.5678, 5).as_deref(), Some("1235"));
+        assert_eq!(format_general(-123456789012.0, 5), None);
+        // Three characters: small values round to zero, large ones fail.
+        assert_eq!(format_general(1e-5, 3).as_deref(), Some("0"));
+        assert_eq!(format_general(-1.0 / 3.0, 2).as_deref(), Some("-0"));
+        assert_eq!(format_general(1e20, 3), None);
+    }
 
     #[test]
     fn scientific_formats() {
