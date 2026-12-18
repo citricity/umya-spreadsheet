@@ -207,14 +207,13 @@ impl Stylesheet {
         def_cell_format: &CellFormat,
         cell_format: &CellFormat,
     ) {
-        // number_format
-        let mut apply = true;
-        if def_cell_format.has_apply_number_format() {
-            apply = *def_cell_format.get_apply_number_format();
-        }
-        if cell_format.has_apply_number_format() {
-            apply = *cell_format.get_apply_number_format();
-        }
+        // number_format: Excel applies a cell xf's numFmtId whatever the cell
+        // xf's own applyNumberFormat says (a native export prints 1.1 as "1"
+        // under an xf with numFmtId 1 and applyNumberFormat="0"). Only a cell
+        // xf that states nothing defers to its cell style's flag.
+        let apply = cell_format.has_apply_number_format()
+            || !def_cell_format.has_apply_number_format()
+            || *def_cell_format.get_apply_number_format();
         if apply {
             let id = cell_format.get_number_format_id();
             if let Some(obj) = self.numbering_formats.get_numbering_format().get(id) {

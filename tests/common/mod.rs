@@ -6,10 +6,10 @@ use std::io::{Cursor, Read, Write};
 use umya_spreadsheet::writer;
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
-/// Builds a one-sheet workbook and swaps `xl/worksheets/sheet1.xml` for
-/// `sheet_xml` (and `xl/workbook.xml` for `workbook_xml` when given).
+/// Builds a one-sheet workbook and swaps each named part (such as
+/// `xl/worksheets/sheet1.xml`) for the XML given with it.
 #[allow(dead_code)]
-pub fn workbook_with_parts(sheet_xml: &str, workbook_xml: Option<&str>) -> Vec<u8> {
+pub fn workbook_with_parts(parts: &[(&str, &str)]) -> Vec<u8> {
     let book = umya_spreadsheet::new_file();
     let mut original = Vec::new();
     writer::xlsx::write_writer(&book, &mut original).unwrap();
@@ -20,12 +20,8 @@ pub fn workbook_with_parts(sheet_xml: &str, workbook_xml: Option<&str>) -> Vec<u
         let mut bytes = Vec::new();
         part.read_to_end(&mut bytes).unwrap();
         let name = part.name().unwrap().to_string();
-        if name == "xl/worksheets/sheet1.xml" {
-            bytes = sheet_xml.as_bytes().to_vec();
-        } else if name == "xl/workbook.xml" {
-            if let Some(xml) = workbook_xml {
-                bytes = xml.as_bytes().to_vec();
-            }
+        if let Some((_, xml)) = parts.iter().find(|(part, _)| *part == name) {
+            bytes = xml.as_bytes().to_vec();
         }
         output
             .start_file(name, SimpleFileOptions::default())

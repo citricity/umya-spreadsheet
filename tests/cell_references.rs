@@ -9,7 +9,8 @@ use std::io::Cursor;
 use umya_spreadsheet::reader;
 
 fn read(sheet_data: &str, with_sheet_read: bool) -> umya_spreadsheet::Spreadsheet {
-    let bytes = common::workbook_with_parts(&common::sheet_xml(sheet_data), None);
+    let sheet = common::sheet_xml(sheet_data);
+    let bytes = common::workbook_with_parts(&[("xl/worksheets/sheet1.xml", &sheet)]);
     reader::xlsx::read_reader(Cursor::new(bytes), with_sheet_read).unwrap()
 }
 
