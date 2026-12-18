@@ -3,6 +3,7 @@ use std::borrow::Cow;
 use crate::helper::date::*;
 use crate::structs::Color;
 use crate::structs::NumberingFormat;
+use chrono::Timelike;
 use fancy_regex::Captures;
 use fancy_regex::Matches;
 use fancy_regex::Regex;
@@ -11,8 +12,6 @@ use thousands::Separable;
 const DATE_FORMAT_REPLACEMENTS: &[(&str, &str)] = &[
     // first remove escapes related to non-format characters
     ("\\", ""),
-    // 12-hour suffix
-    ("am/pm", "%P"),
     // Era - no rust equivalent
     ("ggge", "%Y"),
     // 4-digit year
@@ -79,6 +78,12 @@ pub(crate) fn format_as_date<'input>(value: &f64, format: &'input str) -> Cow<'i
     let re = Regex::new(r"^(\[[0-9A-Za-z]*\])*(\[\$[A-Z]*-[0-9A-F]*\])").unwrap();
     let format = re.replace_all(&format, r#""#);
 
+    // Excel prints the AM/PM marker in the case the format writes it
+    // (`AM/PM` gives "PM", `am/pm` "pm", `A/P` "P"). Lower-casing below
+    // would lose that, so mark each one with a private-use character first.
+    let format = mark_am_pm(&format);
+    let twelve_hour = format.contains(AM_PM_MARKERS);
+
     // OpenOffice.org uses upper-case number formats, e.g. 'YYYY', convert to lower-case;
     //    but we don't want to change any quoted strings
     let re = Regex::new(r#"(?:^|")([^"]*)(?:$|")"#).unwrap();
@@ -97,7 +102,7 @@ pub(crate) fn format_as_date<'input>(value: &f64, format: &'input str) -> Cow<'i
             for (before, after) in DATE_FORMAT_REPLACEMENTS {
                 block = block.replace(before, after);
             }
-            if !block.contains("%P") {
+            if !twelve_hour {
                 // 24-hour time format
                 // when [h]:mm format, the [h] should replace to the hours of the value * 24
                 if block.contains("[h]") {
@@ -128,5 +133,58 @@ pub(crate) fn format_as_date<'input>(value: &f64, format: &'input str) -> Cow<'i
     });
 
     let date_obj = excel_to_date_time_object(value, None);
-    Cow::Owned(date_obj.format(&format).to_string())
+    let formatted = date_obj.format(&format).to_string();
+    Cow::Owned(fill_am_pm(&formatted, date_obj.hour() >= 12))
+}
+
+/// `AM/PM`, `am/pm`, `A/P` and `a/p`, in that order.
+const AM_PM_MARKERS: [char; 4] = ['\u{E000}', '\u{E001}', '\u{E002}', '\u{E003}'];
+
+/// Replace each AM/PM marker outside quotes with a private-use character
+/// that keeps the case it was written in.
+fn mark_am_pm(format: &str) -> String {
+    let mut out = String::with_capacity(format.len());
+    let mut in_quotes = false;
+    let mut rest = format;
+    while let Some(ch) = rest.chars().next() {
+        if ch == '"' {
+            in_quotes = !in_quotes;
+        } else if !in_quotes {
+            let marker = if rest.starts_with("AM/PM") {
+                Some((AM_PM_MARKERS[0], 5))
+            } else if rest
+                .get(..5)
+                .is_some_and(|head| head.eq_ignore_ascii_case("am/pm"))
+            {
+                Some((AM_PM_MARKERS[1], 5))
+            } else if rest.starts_with("A/P") {
+                Some((AM_PM_MARKERS[2], 3))
+            } else if rest.starts_with("a/p") {
+                Some((AM_PM_MARKERS[3], 3))
+            } else {
+                None
+            };
+            if let Some((marker, len)) = marker {
+                out.push(marker);
+                rest = &rest[len..];
+                continue;
+            }
+        }
+        out.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+    out
+}
+
+fn fill_am_pm(formatted: &str, pm: bool) -> String {
+    let texts = if pm {
+        ["PM", "pm", "P", "p"]
+    } else {
+        ["AM", "am", "A", "a"]
+    };
+    let mut out = formatted.to_string();
+    for (marker, text) in AM_PM_MARKERS.iter().zip(texts) {
+        out = out.replace(*marker, text);
+    }
+    out
 }

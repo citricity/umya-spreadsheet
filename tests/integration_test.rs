@@ -160,7 +160,7 @@ fn read_and_wite_method(book: &mut umya_spreadsheet::Spreadsheet) {
         book.get_sheet(&0).unwrap().get_formatted_value("B23")
     );
     assert_eq!(
-        "2:33 pm",
+        "2:33 PM",
         book.get_sheet(&0).unwrap().get_formatted_value("B24")
     );
     assert_eq!(

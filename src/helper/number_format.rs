@@ -357,11 +357,11 @@ fn test_to_formatted_string_date() {
         to_formatted_string(&value, NumberingFormat::FORMAT_DATE_DATETIME)
     );
     assert_eq!(
-        r#"12:00 am"#,
+        r#"12:00 AM"#,
         to_formatted_string(&value, NumberingFormat::FORMAT_DATE_TIME1)
     );
     assert_eq!(
-        r#"12:00:00 am"#,
+        r#"12:00:00 AM"#,
         to_formatted_string(&value, NumberingFormat::FORMAT_DATE_TIME2)
     );
     assert_eq!(
@@ -447,11 +447,11 @@ fn test_to_formatted_string_date() {
         to_formatted_string(&value, NumberingFormat::FORMAT_DATE_DATETIME)
     );
     assert_eq!(
-        r#"5:04 am"#,
+        r#"5:04 AM"#,
         to_formatted_string(&value, NumberingFormat::FORMAT_DATE_TIME1)
     );
     assert_eq!(
-        r#"5:04:02 am"#,
+        r#"5:04:02 AM"#,
         to_formatted_string(&value, NumberingFormat::FORMAT_DATE_TIME2)
     );
     assert_eq!(
@@ -566,5 +566,20 @@ fn test_fraction_formats() {
     assert_eq!(
         to_formatted_string("-1.25", r"#\ ?/?;[Red]\-#\ #/#####"),
         "-1 1/4"
+    );
+}
+
+#[test]
+fn test_am_pm_keeps_the_case_the_format_writes() {
+    // 18:00 on 2024-05-23.
+    assert_eq!(to_formatted_string("45435.75", "h:mm AM/PM"), "6:00 PM");
+    assert_eq!(to_formatted_string("45435.75", "h:mm am/pm"), "6:00 pm");
+    assert_eq!(to_formatted_string("45435.25", "h:mm A/P"), "6:00 A");
+    assert_eq!(to_formatted_string("45435.25", "h:mm a/p"), "6:00 a");
+    assert_eq!(to_formatted_string("45435.75", "hh:mm"), "18:00");
+    // Multi-byte text before a marker.
+    assert_eq!(
+        to_formatted_string("45435.75", "yyyy年h:mm AM/PM"),
+        "2024年6:00 PM"
     );
 }
