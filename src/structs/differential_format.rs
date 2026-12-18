@@ -164,8 +164,27 @@ impl DifferentialFormat {
             // A conditional format's number format (`<numFmt numFmtId=".."
             // formatCode=".."/>`) replaces the cell's while the rule holds.
             Event::Empty(ref e) => {
-                if e.name().into_inner() == b"numFmt" {
-                    self.number_format = read_number_format(e);
+                match e.name().into_inner() {
+                    b"numFmt" => {
+                        self.number_format = read_number_format(e);
+                    }
+                    // Written with no children: `<alignment horizontal=".."/>`
+                    // and the like.
+                    b"alignment" => {
+                        let mut obj = Alignment::default();
+                        obj.set_attributes(reader, e);
+                        self.set_alignment(obj);
+                    }
+                    b"font" => {
+                        self.set_font(Font::default());
+                    }
+                    b"fill" => {
+                        self.set_fill(Fill::default());
+                    }
+                    b"border" => {
+                        self.set_borders(Borders::default());
+                    }
+                    _ => (),
                 }
             },
             Event::Start(ref e) => {

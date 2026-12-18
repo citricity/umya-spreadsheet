@@ -87,6 +87,16 @@ impl SharedStringTable {
                     n += 1;
                 }
             },
+            // An empty item (`<si/>`) still takes its index.
+            Event::Empty(ref e) => {
+                if e.name().into_inner() == b"si" {
+                    let shared_string_item = SharedStringItem::default();
+                    let hash_code = shared_string_item.get_hash_u64();
+                    self.map.insert(hash_code, n);
+                    self.set_shared_string_item(shared_string_item);
+                    n += 1;
+                }
+            },
             Event::End(ref e) => {
                 if e.name().into_inner() == b"sst" {
                     return

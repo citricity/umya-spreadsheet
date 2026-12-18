@@ -1,7 +1,7 @@
 use std::io::{self, BufRead, Read};
 
 use quick_xml::{
-    events::{BytesEnd, Event},
+    events::{BytesEnd, BytesStart, Event},
     name::{Namespace, ResolveResult},
     NsReader, Writer,
 };
@@ -16,12 +16,20 @@ use crate::helper::const_str::{SHEET_MAIN_NS, SHEET_MAIN_STRICT_NS};
 /// namespaces receive an internal prefix so the legacy parser cannot confuse
 /// their local names with `SpreadsheetML` elements. This view is only used for
 /// parsing; the stored source XML is unchanged.
+///
+/// An element written with an explicit end tag and nothing in between
+/// (`<numFmt .../></numFmt>`, `<col ...></col>`, `<sz val="7"></sz>`) is passed
+/// on as the equivalent empty element (`<numFmt .../>`): the legacy readers
+/// handle most leaf elements only in that form, and some writers produce
+/// every element with an end tag. Holding back one start tag to see whether
+/// its end follows is the only extra buffering.
 pub(super) struct SpreadsheetNamespaceReader<R> {
     reader: NsReader<R>,
     input: Vec<u8>,
     output: Vec<u8>,
     position: usize,
     finished: bool,
+    held_start: Option<BytesStart<'static>>,
 }
 
 impl<R: BufRead> SpreadsheetNamespaceReader<R> {
@@ -32,6 +40,7 @@ impl<R: BufRead> SpreadsheetNamespaceReader<R> {
             output: Vec::new(),
             position: 0,
             finished: false,
+            held_start: None,
         }
     }
 
@@ -101,12 +110,38 @@ impl<R: BufRead> SpreadsheetNamespaceReader<R> {
                 Event::End(BytesEnd::new(format!("__umya_foreign:{local}")))
             }
             Event::Eof => {
+                if let Some(held) = self.held_start.take() {
+                    Writer::new(&mut self.output).write_event(Event::Start(held))?;
+                }
                 self.finished = true;
                 return Ok(());
             }
             other => other,
         };
-        Writer::new(&mut self.output).write_event(event)?;
+        let mut writer = Writer::new(&mut self.output);
+        match event {
+            Event::End(ref end)
+                if self
+                    .held_start
+                    .as_ref()
+                    .is_some_and(|start| start.name().as_ref() == end.name().as_ref()) =>
+            {
+                let start = self.held_start.take().expect("checked above");
+                writer.write_event(Event::Empty(start))?;
+            }
+            Event::Start(start) => {
+                if let Some(held) = self.held_start.take() {
+                    writer.write_event(Event::Start(held))?;
+                }
+                self.held_start = Some(start.into_owned());
+            }
+            other => {
+                if let Some(held) = self.held_start.take() {
+                    writer.write_event(Event::Start(held))?;
+                }
+                writer.write_event(other)?;
+            }
+        }
         Ok(())
     }
 }
@@ -183,6 +218,21 @@ mod tests {
             buffer.clear();
         }
         assert_eq!(rows, vec![b"1".to_vec(), b"3".to_vec()]);
+    }
+
+    #[test]
+    fn element_with_an_end_tag_and_no_content_reads_as_empty() {
+        let xml = format!(
+            r#"<s:worksheet xmlns:s="{SHEET_MAIN_NS}"><cols><col min="1" max="1" width="20"></col></cols><sheetData><row r="1"><c r="A1" s="1"></c><c r="B1"><v>7</v></c><c r="C1" t="inlineStr"><is><t xml:space="preserve"> </t></is></c></row></sheetData></s:worksheet>"#
+        );
+        let mut reader = SpreadsheetNamespaceReader::new(xml.as_bytes());
+        let mut normalized = String::new();
+        reader.read_to_string(&mut normalized).unwrap();
+        assert!(normalized.contains(r#"<cols><col min="1" max="1" width="20"/></cols>"#));
+        assert!(normalized.contains(r#"<c r="A1" s="1"/><c r="B1"><v>7</v></c>"#));
+        // Text, even white space, keeps the element as it is.
+        assert!(normalized.contains(r#"<t xml:space="preserve"> </t>"#));
+        assert!(normalized.ends_with("</sheetData></worksheet>"));
     }
 
     #[test]

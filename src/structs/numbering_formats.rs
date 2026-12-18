@@ -82,7 +82,8 @@ impl NumberingFormats {
     ) {
         xml_read_loop!(
             reader,
-            Event::Empty(ref e) => {
+            // `<numFmt .../>` or, from some writers, `<numFmt ...></numFmt>`.
+            Event::Empty(ref e) | Event::Start(ref e) => {
                 if e.name().into_inner() == b"numFmt" {
                     let mut obj = NumberingFormat::default();
                     obj.set_attributes(reader, e);

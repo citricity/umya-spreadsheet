@@ -140,6 +140,24 @@ impl OleObject {
 
         xml_read_loop!(
             reader,
+            // An `oleObject` with no `objectPr` child is an empty element.
+            Event::Empty(ref e) => {
+                match e.name().into_inner() {
+                    b"oleObject" => {
+                        if alternate_content == "Choice" {
+                            self.prog_id
+                                .set_value_string(get_attribute(e, b"progId").unwrap());
+
+                            let r_id = get_attribute(e, b"r:id").unwrap();
+                            let attached_file =
+                                relationships.get_relationship_by_rid(&r_id).get_raw_file();
+                            self.set_object_extension(attached_file.get_extension());
+                            self.set_object_data(attached_file.get_file_data().clone());
+                        }
+                    }
+                    _ => (),
+                }
+            },
             Event::Start(ref e) => {
                 match e.name().into_inner() {
                     b"mc:Choice" => {
