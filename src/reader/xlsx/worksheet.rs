@@ -123,6 +123,25 @@ pub(crate) fn read(
                     .get_header_footer_mut()
                     .set_attributes(&mut reader, e);
             }
+            // Written as a start and an end tag (`<pageMargins ...></pageMargins>`)
+            // by some producers; the attributes are the same as the empty form's.
+            b"pageMargins" => {
+                worksheet
+                    .get_page_margins_mut()
+                    .set_attributes(&mut reader, e);
+            }
+            b"printOptions" => {
+                worksheet
+                    .get_print_options_mut()
+                    .set_attributes(&mut reader, e);
+            }
+            b"pageSetup" => {
+                worksheet.get_page_setup_mut().set_attributes(
+                    &mut reader,
+                    e,
+                    raw_data_of_worksheet.get_worksheet_relationships(),
+                );
+            }
             b"rowBreaks" => {
                 worksheet
                     .get_row_breaks_mut()
