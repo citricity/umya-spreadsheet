@@ -99,18 +99,12 @@ pub(crate) fn format_as_date<'input>(value: &f64, format: &'input str) -> Cow<'i
     for block in blocks {
         let mut block = block.to_string();
         if i % 2 == 0 {
+            block = replace_elapsed_time(&block, value);
             for (before, after) in DATE_FORMAT_REPLACEMENTS {
                 block = block.replace(before, after);
             }
             if !twelve_hour {
                 // 24-hour time format
-                // when [h]:mm format, the [h] should replace to the hours of the value * 24
-                if block.contains("[h]") {
-                    let hours = value * 24f64;
-                    block = block.replace("[h]", &hours.to_string());
-                    converted_blocks.push(block);
-                    continue;
-                }
                 for (before, after) in DATE_FORMAT_REPLACEMENTS_24 {
                     block = block.replace(before, after);
                 }
@@ -135,6 +129,33 @@ pub(crate) fn format_as_date<'input>(value: &f64, format: &'input str) -> Cow<'i
     let date_obj = excel_to_date_time_object(value, None);
     let formatted = date_obj.format(&format).to_string();
     Cow::Owned(fill_am_pm(&formatted, date_obj.hour() >= 12))
+}
+
+/// Replace the elapsed-time tokens `[h]`, `[m]` and `[s]` (and their
+/// doubled, zero-padded forms) with the whole hours, minutes or seconds in
+/// `value` days. The minutes and seconds after them still come from the
+/// time of day, which is the remainder Excel shows.
+fn replace_elapsed_time(block: &str, value: &f64) -> String {
+    if !block.contains('[') {
+        return block.to_string();
+    }
+    let total_seconds = (value * 86_400.0).round();
+    let mut out = block.to_string();
+    for (token, unit) in [
+        ("[hh]", 3_600.0),
+        ("[h]", 3_600.0),
+        ("[mm]", 60.0),
+        ("[m]", 60.0),
+        ("[ss]", 1.0),
+        ("[s]", 1.0),
+    ] {
+        if out.contains(token) {
+            let whole = (total_seconds / unit).floor();
+            let width = token.len() - 2;
+            out = out.replace(token, &format!("{:0width$}", whole as i64));
+        }
+    }
+    out
 }
 
 /// `AM/PM`, `am/pm`, `A/P` and `a/p`, in that order.

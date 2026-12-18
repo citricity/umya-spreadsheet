@@ -583,3 +583,12 @@ fn test_am_pm_keeps_the_case_the_format_writes() {
         "2024年6:00 PM"
     );
 }
+
+#[test]
+fn test_elapsed_time_shows_whole_units() {
+    assert_eq!(to_formatted_string("1.51", "[h]:mm"), "36:14");
+    assert_eq!(to_formatted_string("1.51", "[h]:mm:ss"), "36:14:24");
+    assert_eq!(to_formatted_string("0.0625", "[hh]:mm"), "01:30");
+    assert_eq!(to_formatted_string("0.0625", "[mm]:ss"), "90:00");
+    assert_eq!(to_formatted_string("0.001", "[s]"), "86");
+}
