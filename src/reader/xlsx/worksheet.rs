@@ -31,6 +31,7 @@ pub(crate) fn read(
         Reader::from_reader(super::spreadsheet_namespace::SpreadsheetNamespaceReader::new(data));
     reader.config_mut().trim_text(false);
     let mut formula_shared_list: HashMap<u32, (String, Vec<FormulaToken>)> = HashMap::new();
+    let mut prev_row: u32 = 0;
     xml_read_loop!(
         reader,
         Event::Start(ref e) => match e.name().into_inner() {
@@ -68,7 +69,7 @@ pub(crate) fn read(
             }
             b"row" => {
                 let mut obj = Row::default();
-                obj.set_attributes(
+                obj.set_attributes_after(
                     &mut reader,
                     e,
                     worksheet.get_cell_collection_crate_mut(),
@@ -76,6 +77,7 @@ pub(crate) fn read(
                     stylesheet,
                     &mut formula_shared_list,
                     false,
+                    &mut prev_row,
                 );
                 worksheet.set_row_dimension(obj);
             }
@@ -168,7 +170,7 @@ pub(crate) fn read(
             }
             b"row" => {
                 let mut obj = Row::default();
-                obj.set_attributes(
+                obj.set_attributes_after(
                     &mut reader,
                     e,
                     worksheet.get_cell_collection_crate_mut(),
@@ -176,6 +178,7 @@ pub(crate) fn read(
                     stylesheet,
                     &mut formula_shared_list,
                     true,
+                    &mut prev_row,
                 );
                 worksheet.set_row_dimension(obj);
             }
@@ -231,12 +234,13 @@ pub(crate) fn read_lite(
 
     let mut cells = Cells::default();
     let mut formula_shared_list: HashMap<u32, (String, Vec<FormulaToken>)> = HashMap::new();
+    let mut prev_row: u32 = 0;
     xml_read_loop!(
         reader,
         Event::Start(ref e) => {
             if e.name().into_inner() == b"row" {
                 let mut obj = Row::default();
-                obj.set_attributes(
+                obj.set_attributes_after(
                     &mut reader,
                     e,
                     &mut cells,
@@ -244,13 +248,14 @@ pub(crate) fn read_lite(
                     stylesheet,
                     &mut formula_shared_list,
                     false,
+                    &mut prev_row,
                 );
             }
         },
         Event::Empty(ref e) => {
             if e.name().into_inner() == b"row" {
                 let mut obj = Row::default();
-                obj.set_attributes(
+                obj.set_attributes_after(
                     &mut reader,
                     e,
                     &mut cells,
@@ -258,6 +263,7 @@ pub(crate) fn read_lite(
                     stylesheet,
                     &mut formula_shared_list,
                     true,
+                    &mut prev_row,
                 );
             }
         },

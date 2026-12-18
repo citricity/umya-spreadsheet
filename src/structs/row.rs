@@ -152,7 +152,39 @@ impl Row {
         formula_shared_list: &mut HashMap<u32, (String, Vec<FormulaToken>)>,
         empty_flag: bool,
     ) {
-        set_string_from_xml!(self, e, row_num, "r");
+        let mut prev_row = 0;
+        self.set_attributes_after(
+            reader,
+            e,
+            cells,
+            shared_string_table,
+            stylesheet,
+            formula_shared_list,
+            empty_flag,
+            &mut prev_row,
+        );
+    }
+
+    /// Reads a `<row>`. A missing or unparsable `r` is numbered the way Excel
+    /// does: one after the previous row (`prev_row`, which this updates).
+    pub(crate) fn set_attributes_after<R: std::io::BufRead>(
+        &mut self,
+        reader: &mut Reader<R>,
+        e: &BytesStart,
+        cells: &mut Cells,
+        shared_string_table: &SharedStringTable,
+        stylesheet: &Stylesheet,
+        formula_shared_list: &mut HashMap<u32, (String, Vec<FormulaToken>)>,
+        empty_flag: bool,
+        prev_row: &mut u32,
+    ) {
+        let row_from_attr = get_attribute(e, b"r")
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|n| *n >= 1);
+        let this_row = row_from_attr.unwrap_or(*prev_row + 1);
+        self.row_num.set_value(this_row);
+        *prev_row = this_row;
+        let mut next_col: u32 = 1;
         set_string_from_xml!(self, e, height, "ht");
         set_string_from_xml!(self, e, thick_top, "thickTop");
         set_string_from_xml!(self, e, thick_bot, "thickBot");
@@ -179,14 +211,14 @@ impl Row {
             Event::Empty(ref e) => {
                 if e.name().into_inner() == b"c" {
                     let mut obj = Cell::default();
-                    obj.set_attributes(reader, e, shared_string_table, stylesheet, true, formula_shared_list);
+                    obj.set_attributes_at(reader, e, shared_string_table, stylesheet, true, formula_shared_list, this_row, &mut next_col);
                     cells.set_fast(obj);
                 }
             },
             Event::Start(ref e) => {
                 if e.name().into_inner() == b"c" {
                     let mut obj = Cell::default();
-                    obj.set_attributes(reader, e, shared_string_table, stylesheet, false, formula_shared_list);
+                    obj.set_attributes_at(reader, e, shared_string_table, stylesheet, false, formula_shared_list, this_row, &mut next_col);
                     cells.set_fast(obj);
                 }
             },

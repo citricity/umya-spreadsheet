@@ -358,13 +358,49 @@ impl Cell {
         empty_flag: bool,
         formula_shared_list: &mut HashMap<u32, (String, Vec<FormulaToken>)>,
     ) {
-        let mut type_value: String = String::new();
-        let mut cell_reference: String = String::new();
+        let mut next_col = 1;
+        self.set_attributes_at(
+            reader,
+            e,
+            shared_string_table,
+            stylesheet,
+            empty_flag,
+            formula_shared_list,
+            1,
+            &mut next_col,
+        );
+    }
 
-        if let Some(v) = get_attribute(e, b"r") {
-            cell_reference = v;
-            self.coordinate.set_coordinate(&cell_reference);
-        }
+    /// Reads a `<c>` in row `row_num`. A missing or unparsable `r` is placed
+    /// the way Excel does: in the column after the previous cell of the row
+    /// (`next_col`, which this advances).
+    pub(crate) fn set_attributes_at<R: std::io::BufRead>(
+        &mut self,
+        reader: &mut Reader<R>,
+        e: &BytesStart,
+        shared_string_table: &SharedStringTable,
+        stylesheet: &Stylesheet,
+        empty_flag: bool,
+        formula_shared_list: &mut HashMap<u32, (String, Vec<FormulaToken>)>,
+        row_num: u32,
+        next_col: &mut u32,
+    ) {
+        let mut type_value: String = String::new();
+        let parsed = get_attribute(e, b"r")
+            .map(|v| crate::helper::coordinate::index_from_coordinate(&v))
+            .unwrap_or_default();
+        let col = match parsed.0 {
+            Some(c) if c >= 1 && parsed.1.is_some() => c,
+            _ => *next_col,
+        };
+        let row = match (parsed.0, parsed.1) {
+            (Some(_), Some(r)) if r >= 1 => r,
+            _ => row_num,
+        };
+        self.coordinate.set_col_num(col);
+        self.coordinate.set_row_num(row);
+        *next_col = col + 1;
+        let cell_reference: String = self.coordinate.get_coordinate();
 
         if let Some(v) = get_attribute(e, b"s") {
             if let Ok(id) = v.parse::<usize>() {

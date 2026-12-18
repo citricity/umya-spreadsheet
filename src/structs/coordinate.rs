@@ -85,10 +85,16 @@ impl Coordinate {
     pub fn set_coordinate<S: AsRef<str>>(&mut self, value: S) -> &mut Self {
         let (c, r, cl, rl) = index_from_coordinate(value.as_ref());
 
-        self.column.set_num(c.unwrap());
-        self.row.set_num(r.unwrap());
-        self.column.set_is_lock(cl.unwrap());
-        self.row.set_is_lock(rl.unwrap());
+        // A reference without a column or a row (`B`, `1_1`) leaves that part
+        // unchanged instead of panicking.
+        if let Some(c) = c {
+            self.column.set_num(c);
+            self.column.set_is_lock(cl.unwrap_or(false));
+        }
+        if let Some(r) = r {
+            self.row.set_num(r);
+            self.row.set_is_lock(rl.unwrap_or(false));
+        }
 
         self
     }
