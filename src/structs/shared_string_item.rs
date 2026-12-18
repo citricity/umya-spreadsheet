@@ -108,6 +108,14 @@ impl SharedStringItem {
                     _ => (),
                 }
             },
+            // `<t/>` is the empty string, which is still a value: Excel keeps
+            // a cell holding it from being blank (a neighbour's text does not
+            // paint across it).
+            Event::Empty(ref e) => {
+                if e.name().into_inner() == b"t" {
+                    self.set_text(Text::default());
+                }
+            },
             Event::End(ref e) => {
                 if e.name().into_inner() == b"si" {
                     if !vec_text_element.is_empty() {
@@ -162,6 +170,13 @@ mod tests {
         let item = read_shared_string_item(r#"<si><t>R&amp;D &lt;2025&gt;</t></si>"#);
 
         assert_eq!(item.get_text().unwrap().get_value(), "R&D <2025>");
+    }
+
+    #[test]
+    fn self_closing_text_is_the_empty_string() {
+        let item = read_shared_string_item(r#"<si><t/></si>"#);
+
+        assert_eq!(item.get_text().map(|text| text.get_value()), Some(""));
     }
 
     #[test]
