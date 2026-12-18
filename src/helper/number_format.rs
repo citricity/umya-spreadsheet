@@ -592,3 +592,18 @@ fn test_elapsed_time_shows_whole_units() {
     assert_eq!(to_formatted_string("0.0625", "[mm]:ss"), "90:00");
     assert_eq!(to_formatted_string("0.001", "[s]"), "86");
 }
+
+#[test]
+fn test_fractional_seconds() {
+    // 0.0012 days is 103.68 seconds.
+    assert_eq!(to_formatted_string("0.0012", "mm:ss.0"), "01:43.7");
+    assert_eq!(to_formatted_string("0.0012", "mm:ss.00"), "01:43.68");
+    assert_eq!(to_formatted_string("0.0012", "mm:ss"), "01:44");
+    // 0.5000123 days is 12:00:01.063.
+    assert_eq!(
+        to_formatted_string("0.5000123", "hh:mm:ss.000"),
+        "12:00:01.063"
+    );
+    // Rounding carries into the seconds.
+    assert_eq!(to_formatted_string("0.00001157", "ss.0"), "01.0");
+}

@@ -92,6 +92,9 @@ pub(crate) fn format_as_date<'input>(value: &f64, format: &'input str) -> Cow<'i
         caps_string.to_lowercase()
     });
 
+    // Fractional seconds (`ss.0` to `ss.000`).
+    let fraction_digits = fractional_second_digits(&format);
+
     // Only process the non-quoted blocks for date format characters
     let blocks: Vec<&str> = format.split('"').collect();
     let mut converted_blocks: Vec<String> = Vec::new();
@@ -100,6 +103,11 @@ pub(crate) fn format_as_date<'input>(value: &f64, format: &'input str) -> Cow<'i
         let mut block = block.to_string();
         if i % 2 == 0 {
             block = replace_elapsed_time(&block, value);
+            if fraction_digits > 0 {
+                block = FRACTIONAL_SECONDS_REGEX
+                    .replace_all(&block, format!("s.{FRACTION_MARKER}"))
+                    .into_owned();
+            }
             for (before, after) in DATE_FORMAT_REPLACEMENTS {
                 block = block.replace(before, after);
             }
@@ -126,9 +134,49 @@ pub(crate) fn format_as_date<'input>(value: &f64, format: &'input str) -> Cow<'i
         caps_string.to_lowercase()
     });
 
-    let date_obj = excel_to_date_time_object(value, None);
-    let formatted = date_obj.format(&format).to_string();
+    // Split the value into whole seconds and the shown fraction of one in
+    // integer units, so a fraction that rounds up carries into the seconds.
+    let scale = 10u64.pow(fraction_digits as u32);
+    let units = (value * 86_400.0 * scale as f64).round() as u64;
+    let whole_seconds_value = if fraction_digits > 0 {
+        (units / scale) as f64 / 86_400.0
+    } else {
+        *value
+    };
+    let date_obj = excel_to_date_time_object(&whole_seconds_value, None);
+    let mut formatted = date_obj.format(&format).to_string();
+    if fraction_digits > 0 {
+        formatted = formatted.replace(
+            FRACTION_MARKER,
+            &format!("{:0width$}", units % scale, width = fraction_digits),
+        );
+    }
     Cow::Owned(fill_am_pm(&formatted, date_obj.hour() >= 12))
+}
+
+/// Marks where the fraction of a second goes.
+const FRACTION_MARKER: char = '\u{E010}';
+
+lazy_static! {
+    /// `s.0` to `s.000` in a lower-cased format.
+    static ref FRACTIONAL_SECONDS_REGEX: Regex = Regex::new(r"s\.0{1,3}").unwrap();
+}
+
+/// How many decimals of a second the (lower-cased) format shows, outside
+/// quotes: `ss.00` shows 2. Excel allows up to 3.
+fn fractional_second_digits(format: &str) -> usize {
+    format
+        .split('"')
+        .step_by(2)
+        .flat_map(|block| {
+            FRACTIONAL_SECONDS_REGEX
+                .find_iter(block)
+                .filter_map(|m| m.ok())
+                .map(|m| m.as_str().len() - 2)
+                .collect::<Vec<_>>()
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 /// Replace the elapsed-time tokens `[h]`, `[m]` and `[s]` (and their
