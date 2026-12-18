@@ -18,6 +18,7 @@ pub struct Alignment {
     vertical: EnumValue<VerticalAlignmentValues>,
     wrap_text: BooleanValue,
     text_rotation: UInt32Value,
+    shrink_to_fit: BooleanValue,
 }
 
 impl Alignment {
@@ -61,15 +62,27 @@ impl Alignment {
         self.text_rotation.set_value(value);
     }
 
+    /// Whether the cell shrinks its text to fit the column (`shrinkToFit`).
+    #[inline]
+    pub fn get_shrink_to_fit(&self) -> &bool {
+        self.shrink_to_fit.get_value()
+    }
+
+    #[inline]
+    pub fn set_shrink_to_fit(&mut self, value: bool) {
+        self.shrink_to_fit.set_value(value);
+    }
+
     pub(crate) fn get_hash_code(&self) -> String {
         format!(
             "{:x}",
             md5::Md5::digest(format!(
-                "{}{}{}{}",
+                "{}{}{}{}{}",
                 &self.horizontal.get_hash_string(),
                 &self.vertical.get_hash_string(),
                 &self.wrap_text.get_hash_string(),
                 &self.text_rotation.get_hash_string(),
+                &self.shrink_to_fit.get_hash_string(),
             ))
         )
     }
@@ -84,6 +97,7 @@ impl Alignment {
         set_string_from_xml!(self, e, vertical, "vertical");
         set_string_from_xml!(self, e, wrap_text, "wrapText");
         set_string_from_xml!(self, e, text_rotation, "textRotation");
+        set_string_from_xml!(self, e, shrink_to_fit, "shrinkToFit");
     }
 
     pub(crate) fn write_to(&self, writer: &mut Writer<Cursor<Vec<u8>>>) {
@@ -101,6 +115,9 @@ impl Alignment {
         let text_rotation = self.text_rotation.get_value_string();
         if self.text_rotation.has_value() {
             attributes.push(("textRotation", &text_rotation));
+        }
+        if self.shrink_to_fit.has_value() {
+            attributes.push(("shrinkToFit", self.shrink_to_fit.get_value_string()));
         }
         write_start_tag(writer, "alignment", attributes, true);
     }
