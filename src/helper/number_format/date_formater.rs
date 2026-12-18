@@ -56,6 +56,14 @@ const DATE_FORMAT_REPLACEMENTS_24: &[(&str, &str)] = &[("hh", "%H"), ("h", "%-H"
 
 const DATE_FORMAT_REPLACEMENTS_12: &[(&str, &str)] = &[("hh", "%I"), ("h", "%-I")];
 
+lazy_static! {
+    // Compiled once: every date cell goes through these (see number_format.rs).
+    static ref LOCALE_PREFIX_REGEX: Regex =
+        Regex::new(r"^(\[[0-9A-Za-z]*\])*(\[\$[A-Z]*-[0-9A-F]*\])").unwrap();
+    static ref UNQUOTED_BLOCK_REGEX: Regex = Regex::new(r#"(?:^|")([^"]*)(?:$|")"#).unwrap();
+    static ref QUOTED_BLOCK_REGEX: Regex = Regex::new(r#""(.*)""#).unwrap();
+}
+
 /// The last serial Excel prints as a date (9999-12-31).
 const MAX_DATE_SERIAL: f64 = 2_958_465.0;
 
@@ -75,8 +83,7 @@ pub(crate) fn format_as_date<'input>(value: &f64, format: &'input str) -> Cow<'i
     // general syntax: [$<Currency string>-<language info>]
     // language info is in hexadecimal
     // strip off chinese part like [DBNum1][$-804]
-    let re = Regex::new(r"^(\[[0-9A-Za-z]*\])*(\[\$[A-Z]*-[0-9A-F]*\])").unwrap();
-    let format = re.replace_all(&format, r#""#);
+    let format = LOCALE_PREFIX_REGEX.replace_all(&format, r#""#);
 
     // Excel prints the AM/PM marker in the case the format writes it
     // (`AM/PM` gives "PM", `am/pm` "pm", `A/P` "P"). Lower-casing below
@@ -86,8 +93,7 @@ pub(crate) fn format_as_date<'input>(value: &f64, format: &'input str) -> Cow<'i
 
     // OpenOffice.org uses upper-case number formats, e.g. 'YYYY', convert to lower-case;
     //    but we don't want to change any quoted strings
-    let re = Regex::new(r#"(?:^|")([^"]*)(?:$|")"#).unwrap();
-    let mut format = re.replace_all(&format, |caps: &Captures| {
+    let mut format = UNQUOTED_BLOCK_REGEX.replace_all(&format, |caps: &Captures| {
         let caps_string = caps.get(0).unwrap().as_str();
         caps_string.to_lowercase()
     });
@@ -128,8 +134,7 @@ pub(crate) fn format_as_date<'input>(value: &f64, format: &'input str) -> Cow<'i
     format = Cow::Owned(converted_blocks.join(r#""#));
 
     // escape any quoted characters so that DateTime format() will render them correctly
-    let re = Regex::new(r#""(.*)""#).unwrap();
-    let format = re.replace_all(&format, |caps: &Captures| {
+    let format = QUOTED_BLOCK_REGEX.replace_all(&format, |caps: &Captures| {
         let caps_string = caps.get(0).unwrap().as_str();
         caps_string.to_lowercase()
     });

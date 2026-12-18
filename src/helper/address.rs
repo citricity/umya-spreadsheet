@@ -24,10 +24,13 @@ fn split_address_test() {
 }
 
 pub fn is_address<S: AsRef<str>>(input: S) -> bool {
-    let re =
-        Regex::new(r"^([^\:\\\?\[\]\/\*]+\!)?(\$?[A-Z]{1,3}\$?[0-9]+)(\:\$?[A-Z]{1,3}\$?[0-9]+)?$")
-            .unwrap();
-    re.is_match(input.as_ref()).unwrap()
+    lazy_static! {
+        static ref ADDRESS_REGEX: Regex = Regex::new(
+            r"^([^\:\\\?\[\]\/\*]+\!)?(\$?[A-Z]{1,3}\$?[0-9]+)(\:\$?[A-Z]{1,3}\$?[0-9]+)?$"
+        )
+        .unwrap();
+    }
+    ADDRESS_REGEX.is_match(input.as_ref()).unwrap()
 }
 
 #[test]

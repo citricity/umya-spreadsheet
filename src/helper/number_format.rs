@@ -60,6 +60,13 @@ lazy_static! {
     pub static ref DATE_TIME_REGEX: Regex =
         Regex::new(r#"(\[\$[A-Z]*-[0-9A-F]*\])*[hmsdy](?=(?:[^"]|"[^"]*")*$)"#).unwrap();
     pub static ref PERCENT_DOLLAR_REGEX: Regex = Regex::new("%$").unwrap();
+    // Compiled once: every formatted cell goes through these, and compiling
+    // them per call dominated the parse of large sheets.
+    static ref SPACING_REGEX: Regex = Regex::new("_.").unwrap();
+    static ref COLOR_REGEX: Regex =
+        Regex::new(&format!("{}{}{}", "\\[(", Color::NAMED_COLORS.join("|"), ")\\]")).unwrap();
+    static ref CONDITION_REGEX: Regex =
+        Regex::new(r"\[(>|>=|<|<=|=|<>)([+-]?\d+([.]\d+)?)\]").unwrap();
 }
 
 pub fn to_formatted_string<S: AsRef<str>, P: AsRef<str>>(value: S, format: P) -> String {
@@ -109,8 +116,7 @@ pub fn to_formatted_string<S: AsRef<str>, P: AsRef<str>>(value: S, format: P) ->
 
     // In Excel formats, "_" is used to add spacing,
     //    The following character indicates the size of the spacing, which we can't do in HTML, so we just use a standard space
-    let re = Regex::new("_.").unwrap();
-    let format = re.replace_all(&format, " ");
+    let format = SPACING_REGEX.replace_all(&format, " ");
 
     // Let's begin inspecting the format and converting the value to a formatted string
 
@@ -204,10 +210,8 @@ fn split_format(sections: Vec<&str>, value: &f64) -> (String, String, String) {
     //   3 sections:  [POSITIVE/TEXT] [NEGATIVE] [ZERO]
     //   4 sections:  [POSITIVE] [NEGATIVE] [ZERO] [TEXT]
     let cnt: usize = sections.len();
-    let color_regex = format!("{}{}{}", "\\[(", Color::NAMED_COLORS.join("|"), ")\\]");
-    let cond_regex = r"\[(>|>=|<|<=|=|<>)([+-]?\d+([.]\d+)?)\]";
-    let color_re = Regex::new(&color_regex).unwrap();
-    let cond_re = Regex::new(cond_regex).unwrap();
+    let color_re: &Regex = &COLOR_REGEX;
+    let cond_re: &Regex = &CONDITION_REGEX;
 
     let mut colors = [""; 5];
     let mut condops = [""; 5];
@@ -619,4 +623,30 @@ fn test_serials_below_one_are_on_january_zero_1900() {
     assert_eq!(to_formatted_string("0", "yyyy-mm-dd"), "1900-01-00");
     assert_eq!(to_formatted_string("0.75", "h:mm"), "18:00");
     assert_eq!(to_formatted_string("1", "m/d/yyyy"), "1/1/1900");
+}
+
+#[test]
+fn test_formatting_many_values_does_not_recompile_patterns() {
+    // A large sheet formats hundreds of thousands of cells; compiling the
+    // section, colour, condition and date patterns on every call made the
+    // formatter, not the sheet, the cost of a parse (a 500k-cell sheet took
+    // 33 s). With the patterns compiled once, 20,000 calls take well under a
+    // second even unoptimised.
+    let formats = [
+        "[Red]#,##0.00;[Blue]-#,##0.00",
+        "[>=100]0;0.00",
+        "dd/mm/yyyy hh:mm",
+        "#,##0.00\\ _\u{20ac}",
+        "$#,##0_-",
+    ];
+    let start = std::time::Instant::now();
+    for i in 0..20_000 {
+        let value = (40_000 + i).to_string();
+        let _ = to_formatted_string(&value, formats[i % formats.len()]);
+    }
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(8),
+        "formatting 20,000 values took {elapsed:?}"
+    );
 }

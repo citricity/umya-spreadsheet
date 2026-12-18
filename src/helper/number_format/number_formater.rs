@@ -3,6 +3,12 @@ use fancy_regex::Regex;
 use std::borrow::Cow;
 use thousands::Separable;
 
+lazy_static! {
+    // Compiled once: every number cell goes through these (see number_format.rs).
+    static ref CURRENCY_AFFIX_REGEX: Regex = Regex::new(r"\$[^0-9]*").unwrap();
+    static ref ZERO_RUN_REGEX: Regex = Regex::new(r#"0+"#).unwrap();
+}
+
 pub(crate) fn format_as_number<'input>(value: &f64, format: &'input str) -> Cow<'input, str> {
     lazy_static! {
         static ref THOUSANDS_SEP_REGEX: Regex = Regex::new(r#"(#,#|0,0)"#).unwrap();
@@ -116,7 +122,7 @@ pub(crate) fn format_as_number<'input>(value: &f64, format: &'input str) -> Cow<
     }
 
     if !attached_affixes {
-        let re = Regex::new(r"\$[^0-9]*").unwrap();
+        let re: &Regex = &CURRENCY_AFFIX_REGEX;
         if re.find(&format).ok().flatten().is_some() {
             let item: Vec<&str> = re
                 .captures(&format)
@@ -302,7 +308,7 @@ fn merge_complex_number_format_masks(numbers: &[String], masks: &[String]) -> Ve
 
 fn process_complex_number_format_mask(number: &f64, mask: &str) -> String {
     let mut result = number.to_string();
-    let re = Regex::new(r#"0+"#).unwrap();
+    let re: &Regex = &ZERO_RUN_REGEX;
     let mut masking_blocks: Vec<(&str, usize)> = Vec::new();
     let mut masking_str: Vec<&str> = Vec::new();
     let mut masking_beg: Vec<usize> = Vec::new();
