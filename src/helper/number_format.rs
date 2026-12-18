@@ -82,7 +82,8 @@ pub fn to_formatted_string<S: AsRef<str>, P: AsRef<str>>(value: S, format: P) ->
         // convert value
         // Excel's General shows at most 11 characters plus the sign; the
         // renderer can shorten it further to fit the column.
-        Ok(val) if format == NumberingFormat::FORMAT_GENERAL => {
+        // Format codes are case-insensitive: `GENERAL` is General.
+        Ok(val) if format.eq_ignore_ascii_case(NumberingFormat::FORMAT_GENERAL) => {
             let cap = 11 + usize::from(*val < 0.0);
             return format_general(*val, cap).unwrap_or_else(|| val.to_string());
         }
@@ -124,7 +125,7 @@ pub fn to_formatted_string<S: AsRef<str>, P: AsRef<str>>(value: S, format: P) ->
 
     let reparsed = value.parse::<f64>().unwrap_or(0.0);
 
-    if DATE_TIME_REGEX.is_match(&format).unwrap_or(false) {
+    if is_date_time_format(&format) {
         // datetime format
         value = date_formater::format_as_date(&reparsed, &format);
     } else if format.starts_with('"') && format.ends_with('"') {
@@ -151,6 +152,46 @@ pub fn to_formatted_string<S: AsRef<str>, P: AsRef<str>>(value: S, format: P) ->
     value.trim().to_string()
 }
 
+/// Whether a format section shows a date or time: a `d`, `m`, `y`, `h` or
+/// `s` outside quoted text, escapes and bracketed controls, or an elapsed-time
+/// control such as `[h]` or `[mm]`.
+///
+/// Excel reads format codes case-insensitively, so `MM/DD/YYYY` (as
+/// OpenOffice and some generators write it) is a date like `mm/dd/yyyy`.
+/// Brackets are skipped as a whole, so a currency or locale control such as
+/// `[$USD-409]`, or a colour like `[Yellow]`, does not make a number a date.
+pub fn is_date_time_format(format: &str) -> bool {
+    let mut chars = format.chars();
+    let mut in_quotes = false;
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            in_quotes = ch != '"';
+            continue;
+        }
+        match ch {
+            '"' => in_quotes = true,
+            '\\' | '_' | '*' => {
+                chars.next();
+            }
+            '[' => {
+                let control: String = chars.by_ref().take_while(|ch| *ch != ']').collect();
+                let control = control.to_ascii_lowercase();
+                if !control.is_empty()
+                    && control
+                        .chars()
+                        .all(|ch| ch == control.chars().next().unwrap())
+                    && matches!(control.chars().next(), Some('h' | 'm' | 's'))
+                {
+                    return true;
+                }
+            }
+            _ if matches!(ch.to_ascii_lowercase(), 'h' | 'm' | 's' | 'd' | 'y') => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Decode a section that contains literals but no value placeholder.
 ///
 /// Excel uses these sections for displays such as a dash in place of zero:
@@ -159,7 +200,7 @@ pub fn to_formatted_string<S: AsRef<str>, P: AsRef<str>>(value: S, format: P) ->
 /// because this string formatter has no cell width. Value-dependent formats
 /// stay on the existing date/number paths.
 fn literal_only_section(format: &str) -> Option<String> {
-    if DATE_TIME_REGEX.is_match(format).unwrap_or(false) {
+    if is_date_time_format(format) {
         return None;
     }
 
@@ -649,4 +690,22 @@ fn test_formatting_many_values_does_not_recompile_patterns() {
         elapsed < std::time::Duration::from_secs(8),
         "formatting 20,000 values took {elapsed:?}"
     );
+}
+
+#[test]
+fn test_format_codes_are_case_insensitive() {
+    // 45435 is 2024-05-23.
+    assert_eq!(to_formatted_string("45435", "MM/DD/YYYY"), "05/23/2024");
+    assert_eq!(to_formatted_string("45435", "DD-MMM-YY"), "23-May-24");
+    assert_eq!(to_formatted_string("0.5", "HH:MM"), "12:00");
+    assert_eq!(to_formatted_string("12.5", "GENERAL"), "12.5");
+    assert_eq!(to_formatted_string("12.5", "general"), "12.5");
+    // Brackets and quotes never make a number a date.
+    assert!(!is_date_time_format("[$USD-409]#,##0"));
+    assert_eq!(to_formatted_string("1234", "[Yellow]#,##0"), "1,234");
+    assert_eq!(to_formatted_string("1234", r#"#,##0" DAYS""#), "1,234 DAYS");
+    assert!(is_date_time_format("[h]:mm"));
+    assert!(is_date_time_format("[SS]"));
+    assert!(!is_date_time_format("0.00E+00"));
+    assert!(!is_date_time_format("[DBNum1]0"));
 }
