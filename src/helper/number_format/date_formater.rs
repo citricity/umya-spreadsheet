@@ -93,10 +93,15 @@ pub(crate) fn format_as_date<'input>(value: &f64, format: &'input str) -> Cow<'i
 
     // OpenOffice.org uses upper-case number formats, e.g. 'YYYY', convert to lower-case;
     //    but we don't want to change any quoted strings
-    let mut format = UNQUOTED_BLOCK_REGEX.replace_all(&format, |caps: &Captures| {
+    let format = UNQUOTED_BLOCK_REGEX.replace_all(&format, |caps: &Captures| {
         let caps_string = caps.get(0).unwrap().as_str();
         caps_string.to_lowercase()
     });
+
+    // `m`/`mm` after an hour or before a second are minutes, even with a
+    // literal between them (`h"时"mm"分"`); mark them before the format is
+    // split at its quotes, which hides that context from each block.
+    let mut format = Cow::Owned(mark_minutes(&format));
 
     // Fractional seconds (`ss.0` to `ss.000`).
     let fraction_digits = fractional_second_digits(&format);
@@ -117,6 +122,9 @@ pub(crate) fn format_as_date<'input>(value: &f64, format: &'input str) -> Cow<'i
             for (before, after) in DATE_FORMAT_REPLACEMENTS {
                 block = block.replace(before, after);
             }
+            block = block
+                .replace(MINUTES_PADDED_MARKER, "%M")
+                .replace(MINUTES_MARKER, "%-M");
             if !twelve_hour {
                 // 24-hour time format
                 for (before, after) in DATE_FORMAT_REPLACEMENTS_24 {
@@ -203,6 +211,70 @@ fn january_zero_1900(format: &str) -> String {
 
 /// Marks where the fraction of a second goes.
 const FRACTION_MARKER: char = '\u{E010}';
+
+/// Mark a minute `mm` and a minute `m` (see [`mark_minutes`]).
+const MINUTES_PADDED_MARKER: char = '\u{E020}';
+const MINUTES_MARKER: char = '\u{E021}';
+
+/// Replace each `m` or `mm` of a lower-cased format that Excel reads as
+/// minutes with [`MINUTES_MARKER`] or [`MINUTES_PADDED_MARKER`]: one whose
+/// nearest date code before it is an hour (`h`), or after it a second
+/// (`s`). Quoted text, `\`-escaped characters and `[...]` sections are
+/// literals in between, not codes, so `h"时"mm"分"ss"秒"` prints minutes.
+/// `mmm` and longer are always months.
+fn mark_minutes(format: &str) -> String {
+    let chars: Vec<char> = format.chars().collect();
+    // (start, length, letter) of each run of one date-code letter.
+    let mut runs: Vec<(usize, usize, char)> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '"' => {
+                i += 1;
+                while i < chars.len() && chars[i] != '"' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            '\\' => i += 2,
+            '[' => {
+                while i < chars.len() && chars[i] != ']' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            letter @ ('y' | 'm' | 'd' | 'h' | 's') => {
+                let start = i;
+                while i < chars.len() && chars[i] == letter {
+                    i += 1;
+                }
+                runs.push((start, i - start, letter));
+            }
+            _ => i += 1,
+        }
+    }
+    let mut out = chars.clone();
+    let mut marked: Vec<(usize, usize, char)> = Vec::new();
+    for (index, &(start, len, letter)) in runs.iter().enumerate() {
+        if letter != 'm' || len > 2 {
+            continue;
+        }
+        let after_hour = index > 0 && runs[index - 1].2 == 'h';
+        let before_second = runs.get(index + 1).is_some_and(|run| run.2 == 's');
+        if after_hour || before_second {
+            let marker = if len == 2 {
+                MINUTES_PADDED_MARKER
+            } else {
+                MINUTES_MARKER
+            };
+            marked.push((start, len, marker));
+        }
+    }
+    for (start, len, marker) in marked.into_iter().rev() {
+        out.splice(start..start + len, [marker]);
+    }
+    out.into_iter().collect()
+}
 
 lazy_static! {
     /// `s.0` to `s.000` in a lower-cased format.
