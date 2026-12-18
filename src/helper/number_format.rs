@@ -535,3 +535,13 @@ fn test_integer_masks() {
         "(555) 123-4567"
     );
 }
+
+#[test]
+fn test_fraction_formats() {
+    assert_eq!(to_formatted_string("3.3333333", "# ?/?"), "3 1/3");
+    assert_eq!(to_formatted_string("3.14159", "# ?/?"), "3 1/7");
+    assert_eq!(
+        to_formatted_string("-1.25", r"#\ ?/?;[Red]\-#\ #/#####"),
+        "-1 1/4"
+    );
+}

@@ -1,7 +1,7 @@
 //! A placeholder-by-placeholder number formatter for the format shapes the
-//! regex-based formatter cannot express: scientific notation, and integer
-//! masks with literals or zero padding between the digits (`000-00-0000`,
-//! `00\ 00\ 00`).
+//! regex-based formatter cannot express: scientific notation, fractions with
+//! a digit limit, and integer masks with literals or zero padding between
+//! the digits (`000-00-0000`, `00\ 00\ 00`).
 
 use super::number_formater::{group_thousands, round_decimal_string};
 
@@ -94,13 +94,16 @@ fn tokenize(format: &str) -> Option<Vec<Token>> {
 
 /// Whether `format` (one section, colours and conditions already removed)
 /// needs this formatter rather than the regex-based one: scientific
-/// notation, or an integer part whose digits are padded with zeros or
-/// interleaved with literals.
+/// notation, a fraction, or an integer part whose digits are padded with
+/// zeros or interleaved with literals.
 pub(crate) fn needs_mask_formatter(format: &str) -> bool {
     let Some(tokens) = tokenize(format) else {
         return false;
     };
-    if tokens.iter().any(|t| matches!(t, Token::Exponent(_))) {
+    if tokens
+        .iter()
+        .any(|t| matches!(t, Token::Exponent(_) | Token::Slash))
+    {
         return true;
     }
     let integer: &[Token] = match tokens.iter().position(|t| *t == Token::Point) {
@@ -128,10 +131,9 @@ pub(crate) fn format_with_mask(value: f64, format: &str) -> Option<String> {
     let tokens = tokenize(format)?;
     let sign = if value < 0.0 { "-" } else { "" };
     let magnitude = value.abs();
-    if tokens.contains(&Token::Slash) {
-        return None;
-    }
-    let body = if let Some(exp) = tokens.iter().position(|t| matches!(t, Token::Exponent(_))) {
+    let body = if tokens.contains(&Token::Slash) {
+        format_fraction(magnitude, &tokens)?
+    } else if let Some(exp) = tokens.iter().position(|t| matches!(t, Token::Exponent(_))) {
         format_scientific(magnitude, &tokens, exp)?
     } else {
         format_fixed(magnitude, &tokens)?
@@ -435,6 +437,129 @@ fn leading_exponent(decimal: &str) -> i32 {
     -(zeros as i32) - 1
 }
 
+/// The closest fraction to `value` (0..1) whose denominator is at most
+/// `max_denominator`, by continued fractions.
+fn best_fraction(value: f64, max_denominator: u64) -> (u64, u64) {
+    let (mut p0, mut q0, mut p1, mut q1) = (0u64, 1u64, 1u64, 0u64);
+    let mut x = value;
+    loop {
+        let a = x.floor();
+        if a > u64::MAX as f64 / 2.0 {
+            break;
+        }
+        let a = a as u64;
+        let q2 = a.saturating_mul(q1).saturating_add(q0);
+        if q2 > max_denominator {
+            // Best semiconvergent within the limit.
+            let k = (max_denominator - q0) / q1.max(1);
+            let (ps, qs) = (p0 + k * p1, q0 + k * q1);
+            let semi = (ps as f64 / qs as f64 - value).abs();
+            let conv = (p1 as f64 / q1.max(1) as f64 - value).abs();
+            return if q1 == 0 || semi < conv {
+                (ps, qs)
+            } else {
+                (p1, q1)
+            };
+        }
+        let p2 = a.saturating_mul(p1).saturating_add(p0);
+        (p0, q0, p1, q1) = (p1, q1, p2, q2);
+        let frac = x - a as f64;
+        if frac.abs() < 1e-12 || (p1 as f64 / q1 as f64 - value).abs() < 1e-15 {
+            break;
+        }
+        x = 1.0 / frac;
+    }
+    (p1, q1.max(1))
+}
+
+fn format_fraction(magnitude: f64, tokens: &[Token]) -> Option<String> {
+    let slash = tokens.iter().position(|t| *t == Token::Slash)?;
+    // The numerator is the run of placeholders just before the slash; any
+    // placeholder before that run (past a literal) is the whole-number part.
+    let mut numerator_start = slash;
+    while numerator_start > 0 && matches!(tokens[numerator_start - 1], Token::Digit(_)) {
+        numerator_start -= 1;
+    }
+    let whole_tokens = &tokens[..numerator_start];
+    let has_whole = whole_tokens.iter().any(|t| matches!(t, Token::Digit(_)));
+    let numerator_tokens = &tokens[numerator_start..slash];
+    let after = &tokens[slash + 1..];
+    let denominator_end = after
+        .iter()
+        .position(|t| !matches!(t, Token::Digit(_) | Token::Denominator(_)))
+        .unwrap_or(after.len());
+    let denominator_tokens = &after[..denominator_end];
+    let trailing = &after[denominator_end..];
+
+    let (whole, fraction) = if has_whole {
+        (magnitude.trunc(), magnitude.fract())
+    } else {
+        (0.0, magnitude)
+    };
+    let (mut numerator, denominator) = match denominator_tokens.first() {
+        Some(Token::Denominator(fixed)) => ((fraction * *fixed as f64).round() as u64, *fixed),
+        _ => {
+            let digits = placeholders(denominator_tokens).len().clamp(1, 9) as u32;
+            let max = 10u64.pow(digits) - 1;
+            let (n, d) = best_fraction(fraction.fract(), max);
+            (n + fraction.trunc() as u64 * d, d)
+        }
+    };
+    let mut whole = whole as u64;
+    if has_whole && numerator == denominator {
+        whole += 1;
+        numerator = 0;
+    }
+
+    let mut out = String::new();
+    let whole_digits = if whole == 0 {
+        String::new()
+    } else {
+        whole.to_string()
+    };
+    if has_whole && numerator == 0 {
+        // Excel blanks the fraction and shows the whole number (or 0).
+        let shown = if whole == 0 {
+            "0".to_string()
+        } else {
+            whole_digits
+        };
+        out.push_str(fill_integer(whole_tokens, &shown, false).trim());
+        return Some(out);
+    }
+    if has_whole {
+        out.push_str(&fill_integer(whole_tokens, &whole_digits, false));
+    } else {
+        out.push_str(&fill_integer(whole_tokens, "", false));
+    }
+    out.push_str(&fill_integer(
+        numerator_tokens,
+        &numerator.to_string(),
+        false,
+    ));
+    out.push('/');
+    let denominator_text = denominator.to_string();
+    if matches!(denominator_tokens.first(), Some(Token::Denominator(_))) {
+        out.push_str(&denominator_text);
+    } else {
+        let holders = placeholders(denominator_tokens);
+        out.push_str(&denominator_text);
+        for holder in holders.iter().skip(denominator_text.len()) {
+            match holder {
+                '0' => out.push('0'),
+                '?' => out.push(' '),
+                _ => {}
+            }
+        }
+    }
+    for token in trailing {
+        if let Token::Literal(lit) = token {
+            out.push_str(lit);
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -484,5 +609,20 @@ mod tests {
         );
         assert_eq!(format_with_mask(5.0, "00").unwrap(), "05");
         assert_eq!(format_with_mask(5.0, "000.0").unwrap(), "005.0");
+    }
+
+    #[test]
+    fn fractions_respect_the_denominator_digits() {
+        assert_eq!(format_with_mask(3.25, "# ?/?").unwrap(), "3 1/4");
+        assert_eq!(format_with_mask(3.3333333, "# ?/?").unwrap(), "3 1/3");
+        assert_eq!(format_with_mask(3.14159, "# ?/?").unwrap(), "3 1/7");
+        assert_eq!(format_with_mask(3.14159, "# ??/??").unwrap(), "3 14/99");
+        assert_eq!(format_with_mask(3.14159, "# ???/???").unwrap(), "3  16/113");
+        assert_eq!(format_with_mask(0.5, "# ?/8").unwrap(), " 4/8");
+        assert_eq!(format_with_mask(3.0, "# ?/?").unwrap(), "3");
+        assert_eq!(format_with_mask(0.0, "# ?/?").unwrap(), "0");
+        assert_eq!(format_with_mask(1.25, "?/?").unwrap(), "5/4");
+        assert_eq!(format_with_mask(-1.25, "# ?/?").unwrap(), "-1 1/4");
+        assert_eq!(format_with_mask(0.999, "# ?/?").unwrap(), "1");
     }
 }
