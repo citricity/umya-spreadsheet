@@ -1,5 +1,7 @@
 //! A placeholder-by-placeholder number formatter for the format shapes the
-//! regex-based formatter cannot express: scientific notation.
+//! regex-based formatter cannot express: scientific notation, and integer
+//! masks with literals or zero padding between the digits (`000-00-0000`,
+//! `00\ 00\ 00`).
 
 use super::number_formater::{group_thousands, round_decimal_string};
 
@@ -92,9 +94,31 @@ fn tokenize(format: &str) -> Option<Vec<Token>> {
 
 /// Whether `format` (one section, colours and conditions already removed)
 /// needs this formatter rather than the regex-based one: scientific
-/// notation.
+/// notation, or an integer part whose digits are padded with zeros or
+/// interleaved with literals.
 pub(crate) fn needs_mask_formatter(format: &str) -> bool {
-    tokenize(format).is_some_and(|tokens| tokens.iter().any(|t| matches!(t, Token::Exponent(_))))
+    let Some(tokens) = tokenize(format) else {
+        return false;
+    };
+    if tokens.iter().any(|t| matches!(t, Token::Exponent(_))) {
+        return true;
+    }
+    let integer: &[Token] = match tokens.iter().position(|t| *t == Token::Point) {
+        Some(point) => &tokens[..point],
+        None => &tokens,
+    };
+    let Some(first) = integer.iter().position(|t| matches!(t, Token::Digit(_))) else {
+        return false;
+    };
+    let last = integer
+        .iter()
+        .rposition(|t| matches!(t, Token::Digit(_)))
+        .unwrap_or(first);
+    let inner_literal = integer[first..=last]
+        .iter()
+        .any(|t| matches!(t, Token::Literal(_)));
+    let zero_padding = integer.iter().filter(|t| **t == Token::Digit('0')).count() > 1;
+    inner_literal || zero_padding
 }
 
 /// Formats `value` with one number-format section. A negative `value` gets a
@@ -437,5 +461,28 @@ mod tests {
             "1.235E-04"
         );
         assert_eq!(format_with_mask(1234.0, "0.0E-00").unwrap(), "1.2E03");
+    }
+
+    #[test]
+    fn integer_masks_keep_literals_and_zero_padding() {
+        assert_eq!(
+            format_with_mask(123456789.0, "000-00-0000").unwrap(),
+            "123-45-6789"
+        );
+        assert_eq!(format_with_mask(1234.0, "00000").unwrap(), "01234");
+        assert_eq!(
+            format_with_mask(123456789.0, "00000-0000").unwrap(),
+            "12345-6789"
+        );
+        assert_eq!(
+            format_with_mask(612345678.0, "00 00 00 00 00").unwrap(),
+            "06 12 34 56 78"
+        );
+        assert_eq!(
+            format_with_mask(5551234567.0, "(###) ###-####").unwrap(),
+            "(555) 123-4567"
+        );
+        assert_eq!(format_with_mask(5.0, "00").unwrap(), "05");
+        assert_eq!(format_with_mask(5.0, "000.0").unwrap(), "005.0");
     }
 }

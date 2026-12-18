@@ -518,3 +518,20 @@ fn test_scientific_formats() {
     assert_eq!(to_formatted_string("123456.789", "##0.0E+0"), "123.5E+3");
     assert_eq!(to_formatted_string("-2000", "0.00E+00"), "-2.00E+03");
 }
+
+#[test]
+fn test_integer_masks() {
+    assert_eq!(
+        to_formatted_string("123456789", "000-00-0000"),
+        "123-45-6789"
+    );
+    assert_eq!(to_formatted_string("1234", "00000"), "01234");
+    assert_eq!(
+        to_formatted_string("612345678", r"00\ 00\ 00\ 00\ 00"),
+        "06 12 34 56 78"
+    );
+    assert_eq!(
+        to_formatted_string("5551234567", "[<=9999999]###-####;(###) ###-####"),
+        "(555) 123-4567"
+    );
+}
