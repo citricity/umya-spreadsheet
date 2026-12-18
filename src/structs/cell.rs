@@ -471,7 +471,16 @@ impl Cell {
                                 self.set_error(&text);
                             }
                             "" | "n" => {
-                                self.set_value_crate(&text);
+                                // A number's `<v>` is an xsd:double, which
+                                // allows white space around it
+                                // (`<v>    1.25</v>`); Excel reads it as the
+                                // number, not as text.
+                                let trimmed = text.trim();
+                                if trimmed.len() != text.len() && trimmed.parse::<f64>().is_ok() {
+                                    self.set_value_crate(trimmed);
+                                } else {
+                                    self.set_value_crate(&text);
+                                }
                             }
                             _ => {}
                         }
