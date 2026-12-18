@@ -3,6 +3,7 @@ use super::Alignment;
 use super::Borders;
 use super::Fill;
 use super::Font;
+use super::NumberingFormat;
 use super::Style;
 use crate::reader::driver::*;
 use crate::writer::driver::*;
@@ -18,6 +19,7 @@ pub(crate) struct DifferentialFormat {
     fill: Option<Fill>,
     borders: Option<Box<Borders>>,
     alignment: Option<Alignment>,
+    number_format: Option<NumberingFormat>,
 }
 
 impl DifferentialFormat {
@@ -92,6 +94,9 @@ impl DifferentialFormat {
         style.set_fill_crate(self.fill.clone());
         style.set_borders_crate(self.borders.as_deref().cloned());
         style.set_alignment_crate(self.alignment.clone());
+        if let Some(number_format) = &self.number_format {
+            style.set_numbering_format(number_format.clone());
+        }
         style
     }
 
@@ -101,13 +106,14 @@ impl DifferentialFormat {
         self.fill = style.get_fill().cloned();
         self.borders = style.get_borders().cloned().map(Box::new);
         self.alignment = style.get_alignment().cloned();
+        self.number_format = style.get_numbering_format().cloned();
     }
 
     pub(crate) fn get_hash_code(&self) -> String {
         format!(
             "{:x}",
             md5::Md5::digest(format!(
-                "{}{}{}{}",
+                "{}{}{}{}{}",
                 match &self.font {
                     Some(v) => {
                         v.get_hash_code()
@@ -140,6 +146,10 @@ impl DifferentialFormat {
                         "None".into()
                     }
                 },
+                match &self.number_format {
+                    Some(v) => v.get_format_code().to_string(),
+                    None => "None".into(),
+                },
             ))
         )
     }
@@ -151,8 +161,18 @@ impl DifferentialFormat {
     ) {
         xml_read_loop!(
             reader,
+            // A conditional format's number format (`<numFmt numFmtId=".."
+            // formatCode=".."/>`) replaces the cell's while the rule holds.
+            Event::Empty(ref e) => {
+                if e.name().into_inner() == b"numFmt" {
+                    self.number_format = read_number_format(e);
+                }
+            },
             Event::Start(ref e) => {
                 match e.name().into_inner() {
+                    b"numFmt" => {
+                        self.number_format = read_number_format(e);
+                    }
                     b"font" => {
                         let mut obj = Font::default();
                         obj.set_attributes(reader, e);
@@ -194,6 +214,11 @@ impl DifferentialFormat {
             v.write_to_font(writer);
         }
 
+        // numFmt
+        if let Some(v) = &self.number_format {
+            v.write_to(writer, v.get_number_format_id());
+        }
+
         // fill
         if let Some(v) = &self.fill {
             v.write_to(writer);
@@ -211,4 +236,27 @@ impl DifferentialFormat {
 
         write_end_tag(writer, "dxf");
     }
+}
+
+/// A dxf `<numFmt>`: its `formatCode`, or the built-in its `numFmtId` names
+/// when the code is missing. `None` when neither can be read.
+fn read_number_format(e: &BytesStart) -> Option<NumberingFormat> {
+    let id = get_attribute(e, b"numFmtId").and_then(|v| v.parse::<u32>().ok());
+    let mut number_format = NumberingFormat::default();
+    match get_attribute(e, b"formatCode") {
+        Some(code) => {
+            let code = quick_xml::escape::unescape(&code).ok()?.to_string();
+            number_format.set_format_code_crate(code);
+            number_format.set_number_format_id_crate(id.unwrap_or(999_999));
+        }
+        None => {
+            let id = id?;
+            let code = crate::structs::numbering_format::FILL_BUILT_IN_FORMAT_CODES
+                .get(&id)?
+                .clone();
+            number_format.set_format_code_crate(code);
+            number_format.set_number_format_id_crate(id);
+        }
+    }
+    Some(number_format)
 }

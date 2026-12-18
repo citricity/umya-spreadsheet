@@ -45,3 +45,38 @@ fn the_1904_date_system_is_read_and_written() {
     assert!(reread.get_date1904());
     assert!(!umya_spreadsheet::new_file().get_date1904());
 }
+
+#[test]
+fn a_conditional_format_keeps_its_number_format() {
+    let styles = STYLES.replace(
+        "</cellXfs>",
+        r#"</cellXfs><dxfs count="2"><dxf><numFmt numFmtId="166" formatCode="0.00E+00"/><fill><patternFill><bgColor rgb="FFFFFF00"/></patternFill></fill></dxf><dxf><numFmt numFmtId="10"/></dxf></dxfs>"#,
+    );
+    let sheet = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>-2000</v></c></row></sheetData><conditionalFormatting sqref="A1"><cfRule type="cellIs" dxfId="0" priority="1" operator="lessThan"><formula>0</formula></cfRule><cfRule type="cellIs" dxfId="1" priority="2" operator="greaterThan"><formula>0</formula></cfRule></conditionalFormatting></worksheet>"#;
+    let bytes = common::workbook_with_parts(&[
+        ("xl/worksheets/sheet1.xml", sheet),
+        ("xl/styles.xml", &styles),
+    ]);
+    let book = reader::xlsx::read_reader(Cursor::new(bytes), true).unwrap();
+    let codes = |book: &umya_spreadsheet::Spreadsheet| -> Vec<String> {
+        book.get_sheet(&0)
+            .unwrap()
+            .get_conditional_formatting_collection()[0]
+            .get_conditional_collection()
+            .iter()
+            .map(|rule| {
+                rule.get_style()
+                    .and_then(|style| style.get_number_format())
+                    .map(|format| format.get_format_code().to_string())
+                    .unwrap_or_default()
+            })
+            .collect()
+    };
+    assert_eq!(codes(&book), ["0.00E+00", "0.00%"]);
+
+    let mut written = Vec::new();
+    umya_spreadsheet::writer::xlsx::write_writer(&book, &mut written).unwrap();
+    let reread = reader::xlsx::read_reader(Cursor::new(written), true).unwrap();
+    assert_eq!(codes(&reread), ["0.00E+00", "0.00%"]);
+}
