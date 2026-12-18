@@ -1,5 +1,6 @@
 mod date_formater;
 mod fraction_formater;
+mod mask_formater;
 mod number_formater;
 mod percentage_formater;
 
@@ -508,4 +509,12 @@ fn test_out_of_range_date_serials_print_hashes() {
     assert_eq!(to_formatted_string("1000000000", "m/d/yy;@"), "########");
     assert_eq!(to_formatted_string("1e300", "m/d/yy;@"), "########");
     assert_eq!(to_formatted_string("-5", "yyyy-mm-dd"), "########");
+}
+
+#[test]
+fn test_scientific_formats() {
+    assert_eq!(to_formatted_string("123456.789", "0.00E+00"), "1.23E+05");
+    assert_eq!(to_formatted_string("0.000123", "0.00E+00"), "1.23E-04");
+    assert_eq!(to_formatted_string("123456.789", "##0.0E+0"), "123.5E+3");
+    assert_eq!(to_formatted_string("-2000", "0.00E+00"), "-2.00E+03");
 }

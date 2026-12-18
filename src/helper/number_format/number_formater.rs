@@ -13,6 +13,14 @@ pub(crate) fn format_as_number<'input>(value: &f64, format: &'input str) -> Cow<
         static ref NUMBER_REGEX: Regex = Regex::new(r"(0+)(\.?)(0*)").unwrap();
     }
 
+    // Scientific notation, fractions and integer masks with literals or zero
+    // padding between the digits need placeholder-by-placeholder layout.
+    if super::mask_formater::needs_mask_formatter(format) {
+        if let Some(formatted) = super::mask_formater::format_with_mask(*value, format) {
+            return Cow::Owned(formatted);
+        }
+    }
+
     let mut value = value.to_string();
 
     // The "_" in this string has already been stripped out,

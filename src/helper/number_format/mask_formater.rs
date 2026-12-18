@@ -1,0 +1,441 @@
+//! A placeholder-by-placeholder number formatter for the format shapes the
+//! regex-based formatter cannot express: scientific notation.
+
+use super::number_formater::{group_thousands, round_decimal_string};
+
+#[derive(Debug, Clone, PartialEq)]
+enum Token {
+    /// `0`, `#` or `?`.
+    Digit(char),
+    Point,
+    Comma,
+    Percent,
+    /// `E+` (`true`) or `E-` (`false`).
+    Exponent(bool),
+    Slash,
+    /// A fixed fraction denominator such as the `16` of `# ?/16`.
+    Denominator(u64),
+    Literal(String),
+}
+
+fn tokenize(format: &str) -> Option<Vec<Token>> {
+    let mut tokens: Vec<Token> = Vec::new();
+    let mut chars = format.chars().peekable();
+    let mut seen_point = false;
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => {
+                let mut literal = String::new();
+                for quoted in chars.by_ref() {
+                    if quoted == '"' {
+                        break;
+                    }
+                    // Upstream turns some escapes into quoted `"\x"`.
+                    if quoted != '\\' {
+                        literal.push(quoted);
+                    }
+                }
+                tokens.push(Token::Literal(literal));
+            }
+            '\\' | '*' => tokens.push(Token::Literal(chars.next()?.to_string())),
+            '_' => {
+                chars.next();
+                tokens.push(Token::Literal(" ".to_string()));
+            }
+            '[' => {
+                let mut control = String::new();
+                for c in chars.by_ref() {
+                    if c == ']' {
+                        break;
+                    }
+                    control.push(c);
+                }
+                // `[$€-407]` prints its currency text; colours, conditions
+                // and locale codes print nothing.
+                if let Some(currency) = control.strip_prefix('$') {
+                    let text = currency.split('-').next().unwrap_or("");
+                    if !text.is_empty() {
+                        tokens.push(Token::Literal(text.to_string()));
+                    }
+                }
+            }
+            '0' | '#' | '?' => tokens.push(Token::Digit(ch)),
+            '.' if !seen_point
+                && !tokens
+                    .iter()
+                    .any(|t| matches!(t, Token::Exponent(_) | Token::Slash)) =>
+            {
+                seen_point = true;
+                tokens.push(Token::Point);
+            }
+            ',' => tokens.push(Token::Comma),
+            '%' => tokens.push(Token::Percent),
+            'E' | 'e' if matches!(chars.peek(), Some('+') | Some('-')) => {
+                let plus = chars.next() == Some('+');
+                tokens.push(Token::Exponent(plus));
+            }
+            '/' if matches!(tokens.last(), Some(Token::Digit(_))) => tokens.push(Token::Slash),
+            '1'..='9' if matches!(tokens.last(), Some(Token::Slash)) => {
+                let mut digits = ch.to_string();
+                while let Some(next) = chars.peek().copied().filter(char::is_ascii_digit) {
+                    digits.push(next);
+                    chars.next();
+                }
+                tokens.push(Token::Denominator(digits.parse().ok()?));
+            }
+            '@' => return None,
+            other => tokens.push(Token::Literal(other.to_string())),
+        }
+    }
+    Some(tokens)
+}
+
+/// Whether `format` (one section, colours and conditions already removed)
+/// needs this formatter rather than the regex-based one: scientific
+/// notation.
+pub(crate) fn needs_mask_formatter(format: &str) -> bool {
+    tokenize(format).is_some_and(|tokens| tokens.iter().any(|t| matches!(t, Token::Exponent(_))))
+}
+
+/// Formats `value` with one number-format section. A negative `value` gets a
+/// leading minus sign (callers pass the absolute value when the format has a
+/// negative section). Returns `None` for shapes it does not handle.
+pub(crate) fn format_with_mask(value: f64, format: &str) -> Option<String> {
+    let tokens = tokenize(format)?;
+    let sign = if value < 0.0 { "-" } else { "" };
+    let magnitude = value.abs();
+    if tokens.contains(&Token::Slash) {
+        return None;
+    }
+    let body = if let Some(exp) = tokens.iter().position(|t| matches!(t, Token::Exponent(_))) {
+        format_scientific(magnitude, &tokens, exp)?
+    } else {
+        format_fixed(magnitude, &tokens)?
+    };
+    Some(format!("{sign}{body}"))
+}
+
+/// Shift a plain decimal string's point `places` to the right (left when
+/// negative), keeping the digits exact.
+fn shift_decimal(value: &str, places: i32) -> String {
+    let (int_part, frac_part) = value.split_once('.').unwrap_or((value, ""));
+    let mut digits: String = format!("{int_part}{frac_part}");
+    let mut point = int_part.len() as i32 + places;
+    if point <= 0 {
+        digits = format!("{}{digits}", "0".repeat((1 - point) as usize));
+        point = 1;
+    }
+    if point as usize > digits.len() {
+        digits.push_str(&"0".repeat(point as usize - digits.len()));
+    }
+    let (int_digits, frac_digits) = digits.split_at(point as usize);
+    let int_digits = int_digits.trim_start_matches('0');
+    let int_digits = if int_digits.is_empty() {
+        "0"
+    } else {
+        int_digits
+    };
+    if frac_digits.is_empty() {
+        int_digits.to_string()
+    } else {
+        format!("{int_digits}.{frac_digits}")
+    }
+}
+
+/// The digit placeholders of a token slice.
+fn placeholders(tokens: &[Token]) -> Vec<char> {
+    tokens
+        .iter()
+        .filter_map(|t| match t {
+            Token::Digit(c) => Some(*c),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Lay `digits` (an integer without leading zeros, `""` for zero) into the
+/// integer placeholders of `tokens`, keeping the literals where they are.
+fn fill_integer(tokens: &[Token], digits: &str, grouped: bool) -> String {
+    let holders = placeholders(tokens);
+    if grouped {
+        let zeros = holders.iter().filter(|c| **c == '0').count();
+        let padded = format!("{digits:0>zeros$}");
+        let mut text = if padded.is_empty() {
+            String::new()
+        } else {
+            group_thousands(&padded)
+        };
+        let blanks = holders.iter().filter(|c| **c == '?').count();
+        let shown = padded.len();
+        if blanks > 0 && shown < holders.len() {
+            let pad = (holders.len() - shown).min(blanks);
+            text = format!("{}{text}", " ".repeat(pad));
+        }
+        let first = tokens.iter().position(|t| matches!(t, Token::Digit(_)));
+        let last = tokens.iter().rposition(|t| matches!(t, Token::Digit(_)));
+        let mut out = String::new();
+        for (index, token) in tokens.iter().enumerate() {
+            if Some(index) == first {
+                out.push_str(&text);
+            }
+            if let Token::Literal(lit) = token {
+                if first.is_none_or(|f| index < f) || last.is_none_or(|l| index > l) {
+                    out.push_str(lit);
+                }
+            }
+        }
+        return out;
+    }
+
+    // Right to left: each placeholder takes the next digit; the leftmost one
+    // takes every digit left over.
+    let digit_chars: Vec<char> = digits.chars().collect();
+    let mut remaining = digit_chars.len();
+    let mut filled: Vec<String> = vec![String::new(); holders.len()];
+    for (slot, holder) in holders.iter().enumerate().rev() {
+        if remaining > 0 {
+            if slot == 0 {
+                filled[slot] = digit_chars[..remaining].iter().collect();
+                remaining = 0;
+            } else {
+                filled[slot] = digit_chars[remaining - 1].to_string();
+                remaining -= 1;
+            }
+        } else {
+            filled[slot] = match holder {
+                '0' => "0".to_string(),
+                '?' => " ".to_string(),
+                _ => String::new(),
+            };
+        }
+    }
+    let mut out = String::new();
+    let mut slot = 0;
+    for token in tokens {
+        match token {
+            Token::Digit(_) => {
+                out.push_str(&filled[slot]);
+                slot += 1;
+            }
+            Token::Literal(lit) => out.push_str(lit),
+            Token::Percent => out.push('%'),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Lay rounded fraction `digits` (exactly one per placeholder) into the
+/// decimal placeholders: trailing zeros vanish under `#` and become spaces
+/// under `?`.
+fn fill_decimals(tokens: &[Token], digits: &str) -> String {
+    let holders = placeholders(tokens);
+    let mut chars: Vec<String> = digits.chars().map(|c| c.to_string()).collect();
+    for index in (0..holders.len()).rev() {
+        if chars[index] != "0" {
+            break;
+        }
+        match holders[index] {
+            '#' => chars[index] = String::new(),
+            '?' => chars[index] = " ".to_string(),
+            _ => break,
+        }
+    }
+    let mut out = String::new();
+    let mut slot = 0;
+    for token in tokens {
+        match token {
+            Token::Digit(_) => {
+                out.push_str(&chars[slot]);
+                slot += 1;
+            }
+            Token::Literal(lit) => out.push_str(lit),
+            Token::Percent => out.push('%'),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Splits the mantissa tokens into integer and decimal parts, removing the
+/// thousands and scaling commas. Returns (integer tokens, decimal tokens,
+/// thousands grouping, scaling commas, percent signs, has a point).
+fn mantissa_parts(tokens: &[Token]) -> (Vec<Token>, Vec<Token>, bool, i32, i32, bool) {
+    let percent = tokens.iter().filter(|t| **t == Token::Percent).count() as i32;
+    let last_digit = tokens.iter().rposition(|t| matches!(t, Token::Digit(_)));
+    let point = tokens.iter().position(|t| *t == Token::Point);
+    let mut grouped = false;
+    let mut scale = 0;
+    let mut integer: Vec<Token> = Vec::new();
+    let mut decimals: Vec<Token> = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let in_decimals = point.is_some_and(|p| index > p);
+        if *token == Token::Comma {
+            let digit_before = tokens[..index].iter().any(|t| matches!(t, Token::Digit(_)));
+            let digit_after = tokens[index + 1..]
+                .iter()
+                .take_while(|t| **t != Token::Point)
+                .any(|t| matches!(t, Token::Digit(_)));
+            if digit_before && digit_after && !in_decimals {
+                grouped = true;
+            } else if digit_before && last_digit.is_some_and(|l| index > l)
+                || digit_before && !digit_after && !in_decimals
+            {
+                scale += 1;
+            } else {
+                let target = if in_decimals {
+                    &mut decimals
+                } else {
+                    &mut integer
+                };
+                target.push(Token::Literal(",".to_string()));
+            }
+            continue;
+        }
+        if *token == Token::Point {
+            continue;
+        }
+        if in_decimals {
+            decimals.push(token.clone());
+        } else {
+            integer.push(token.clone());
+        }
+    }
+    (integer, decimals, grouped, scale, percent, point.is_some())
+}
+
+fn format_fixed(magnitude: f64, tokens: &[Token]) -> Option<String> {
+    let (integer, decimals, grouped, scale, percent, has_point) = mantissa_parts(tokens);
+    let places = 2 * percent - 3 * scale;
+    let shifted = shift_decimal(&magnitude.to_string(), places);
+    Some(join_mantissa(
+        &shifted, &integer, &decimals, grouped, has_point,
+    ))
+}
+
+/// Rounds a plain decimal string to the decimal placeholders and lays it out.
+fn join_mantissa(
+    value: &str,
+    integer: &[Token],
+    decimals: &[Token],
+    grouped: bool,
+    has_point: bool,
+) -> String {
+    let decimal_count = placeholders(decimals).len();
+    let rounded = round_decimal_string(value, decimal_count);
+    let (int_digits, frac_digits) = rounded.split_once('.').unwrap_or((&rounded, ""));
+    let int_digits = int_digits.trim_start_matches('0');
+    let mut out = fill_integer(integer, int_digits, grouped);
+    if has_point {
+        out.push('.');
+    }
+    out.push_str(&fill_decimals(decimals, frac_digits));
+    out
+}
+
+fn format_scientific(magnitude: f64, tokens: &[Token], exp_index: usize) -> Option<String> {
+    let Token::Exponent(plus) = tokens[exp_index] else {
+        return None;
+    };
+    let (integer, decimals, grouped, _, _, has_point) = mantissa_parts(&tokens[..exp_index]);
+    let exponent_tokens = &tokens[exp_index + 1..];
+    let int_holders = placeholders(&integer).len().max(1) as i32;
+    let decimal_count = placeholders(&decimals).len();
+    // `##0.0E+0`: the exponent is a multiple of the integer placeholders
+    // (engineering notation). `00.0E+0`: the mantissa keeps that many
+    // integer digits.
+    let engineering = int_holders > 1 && placeholders(&integer).contains(&'#');
+
+    let exponent_for = |leading: i32| -> i32 {
+        if engineering {
+            leading.div_euclid(int_holders) * int_holders
+        } else {
+            leading - (int_holders - 1)
+        }
+    };
+    let decimal = magnitude.to_string();
+    let mut exponent = 0;
+    let mut mantissa = "0".to_string();
+    if magnitude != 0.0 {
+        let mut leading = leading_exponent(&decimal);
+        exponent = exponent_for(leading);
+        mantissa = round_decimal_string(&shift_decimal(&decimal, -exponent), decimal_count);
+        // Rounding can carry into a new leading digit (9.995 -> 10.00).
+        let int_len = mantissa.split('.').next().unwrap_or("").len() as i32;
+        if int_len > leading - exponent + 1 {
+            leading += 1;
+            exponent = exponent_for(leading);
+            mantissa = round_decimal_string(&shift_decimal(&decimal, -exponent), decimal_count);
+        }
+    }
+    let mut out = join_mantissa(&mantissa, &integer, &decimals, grouped, has_point);
+    let exp_holders = placeholders(exponent_tokens);
+    let min_digits = exp_holders.iter().filter(|c| **c == '0').count().max(1);
+    let exp_sign = if exponent < 0 {
+        "-"
+    } else if plus {
+        "+"
+    } else {
+        ""
+    };
+    out.push('E');
+    out.push_str(exp_sign);
+    let digits = format!("{:0>min_digits$}", exponent.unsigned_abs());
+    let mut wrote_digits = false;
+    for token in exponent_tokens {
+        match token {
+            Token::Digit(_) if !wrote_digits => {
+                out.push_str(&digits);
+                wrote_digits = true;
+            }
+            Token::Literal(lit) => out.push_str(lit),
+            Token::Percent => out.push('%'),
+            _ => {}
+        }
+    }
+    if !wrote_digits {
+        out.push_str(&digits);
+    }
+    Some(out)
+}
+
+/// The power of ten of the leading significant digit of a plain decimal
+/// string (`123.4` -> 2, `0.0012` -> -3).
+fn leading_exponent(decimal: &str) -> i32 {
+    let (int_part, frac_part) = decimal.split_once('.').unwrap_or((decimal, ""));
+    let int_part = int_part.trim_start_matches('0');
+    if !int_part.is_empty() {
+        return int_part.len() as i32 - 1;
+    }
+    let zeros = frac_part.chars().take_while(|c| *c == '0').count();
+    -(zeros as i32) - 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scientific_formats() {
+        assert_eq!(
+            format_with_mask(123456.789, "0.00E+00").unwrap(),
+            "1.23E+05"
+        );
+        assert_eq!(format_with_mask(0.000123, "0.00E+00").unwrap(), "1.23E-04");
+        assert_eq!(format_with_mask(-0.0456, "0.00E+00").unwrap(), "-4.56E-02");
+        assert_eq!(format_with_mask(0.0, "0.00E+00").unwrap(), "0.00E+00");
+        assert_eq!(format_with_mask(9.999, "0.00E+00").unwrap(), "1.00E+01");
+        assert_eq!(format_with_mask(1e-100, "0.00E+00").unwrap(), "1.00E-100");
+        assert_eq!(
+            format_with_mask(123456.789, "##0.0E+0").unwrap(),
+            "123.5E+3"
+        );
+        assert_eq!(format_with_mask(0.000123, "##0.0E+0").unwrap(), "123.0E-6");
+        assert_eq!(format_with_mask(1234.0, "0E+0").unwrap(), "1E+3");
+        assert_eq!(
+            format_with_mask(0.000123456, "0.000E+00").unwrap(),
+            "1.235E-04"
+        );
+        assert_eq!(format_with_mask(1234.0, "0.0E-00").unwrap(), "1.2E03");
+    }
+}
