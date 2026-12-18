@@ -37,6 +37,7 @@ pub struct Spreadsheet {
     pivot_caches: ThinVec<(Box<str>, Box<str>, Box<str>)>,
     workbook_protection: Option<Box<WorkbookProtection>>,
     defined_names: ThinVec<DefinedName>,
+    date1904: bool,
 }
 
 impl Spreadsheet {
@@ -621,6 +622,21 @@ impl Spreadsheet {
     }
 
     /// Get Workbook View.
+    /// Whether the workbook counts date serials from 1904-01-01
+    /// (`<workbookPr date1904="1"/>`, the old Mac default) instead of
+    /// 1900-01-00. Serial 0 is then 1904-01-01, 1,462 days after the 1900
+    /// system's serial 0.
+    #[inline]
+    pub fn get_date1904(&self) -> bool {
+        self.date1904
+    }
+
+    #[inline]
+    pub fn set_date1904(&mut self, value: bool) -> &mut Self {
+        self.date1904 = value;
+        self
+    }
+
     #[inline]
     pub fn get_workbook_view(&self) -> &WorkbookView {
         &self.workbook_view

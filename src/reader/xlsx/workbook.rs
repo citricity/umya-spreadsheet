@@ -29,6 +29,11 @@ pub(crate) fn read<R: io::Read + io::Seek>(
         reader,
         Event::Empty(ref e) => {
             match e.name().into_inner() {
+                b"workbookPr" => {
+                    if let Some(v) = get_attribute(e, b"date1904") {
+                        spreadsheet.set_date1904(v == "1" || v == "true");
+                    }
+                }
                 b"workbookView" => {
                     let mut obj = WorkbookView::default();
                     obj.set_attributes(&mut reader, e);

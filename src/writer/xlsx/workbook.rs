@@ -44,6 +44,9 @@ pub(crate) fn write<W: io::Seek + io::Write>(
 
     // workbookPr
     let mut attributes: Vec<(&str, &str)> = Vec::new();
+    if spreadsheet.get_date1904() {
+        attributes.push(("date1904", "1"));
+    }
     attributes.push(("filterPrivacy", "1"));
     //attributes.push(("defaultThemeVersion", "124226"));
     if spreadsheet.get_has_macros() {
