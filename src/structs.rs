@@ -41,6 +41,9 @@ pub use self::page_margins::*;
 mod header_footer;
 pub use self::header_footer::*;
 
+mod header_footer_text;
+pub use self::header_footer_text::*;
+
 mod sheet_view;
 pub use self::sheet_view::*;
 
