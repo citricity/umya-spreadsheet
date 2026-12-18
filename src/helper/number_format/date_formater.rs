@@ -143,6 +143,14 @@ pub(crate) fn format_as_date<'input>(value: &f64, format: &'input str) -> Cow<'i
     } else {
         *value
     };
+    // A serial below 1 is a time on Excel's "January 0, 1900", which chrono
+    // cannot represent: print that date's fields as Excel does (its
+    // weekday is a Saturday).
+    let format = if whole_seconds_value < 1.0 {
+        Cow::Owned(january_zero_1900(&format))
+    } else {
+        format
+    };
     let date_obj = excel_to_date_time_object(&whole_seconds_value, None);
     let mut formatted = date_obj.format(&format).to_string();
     if fraction_digits > 0 {
@@ -152,6 +160,40 @@ pub(crate) fn format_as_date<'input>(value: &f64, format: &'input str) -> Cow<'i
         );
     }
     Cow::Owned(fill_am_pm(&formatted, date_obj.hour() >= 12))
+}
+
+/// Write the date fields of serial 0, "January 0, 1900", into a chrono
+/// format as literals.
+fn january_zero_1900(format: &str) -> String {
+    let mut out = String::with_capacity(format.len());
+    let mut chars = format.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '%' {
+            out.push(ch);
+            continue;
+        }
+        let mut spec = String::from("%");
+        if chars.peek() == Some(&'-') {
+            spec.push(chars.next().unwrap());
+        }
+        if let Some(letter) = chars.next() {
+            spec.push(letter);
+        }
+        out.push_str(match spec.as_str() {
+            "%Y" => "1900",
+            "%y" => "00",
+            "%m" => "01",
+            "%-m" => "1",
+            "%B" => "January",
+            "%b" => "Jan",
+            "%d" => "00",
+            "%-d" => "0",
+            "%A" => "Saturday",
+            "%a" => "Sat",
+            other => other,
+        });
+    }
+    out
 }
 
 /// Marks where the fraction of a second goes.

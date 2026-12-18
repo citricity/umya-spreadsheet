@@ -607,3 +607,16 @@ fn test_fractional_seconds() {
     // Rounding carries into the seconds.
     assert_eq!(to_formatted_string("0.00001157", "ss.0"), "01.0");
 }
+
+#[test]
+fn test_serials_below_one_are_on_january_zero_1900() {
+    assert_eq!(to_formatted_string("0", "m/d/yyyy"), "1/0/1900");
+    assert_eq!(to_formatted_string("0", "dd/mm/yyyy"), "00/01/1900");
+    assert_eq!(
+        to_formatted_string("0.5", "m/d/yyyy h:mm"),
+        "1/0/1900 12:00"
+    );
+    assert_eq!(to_formatted_string("0", "yyyy-mm-dd"), "1900-01-00");
+    assert_eq!(to_formatted_string("0.75", "h:mm"), "18:00");
+    assert_eq!(to_formatted_string("1", "m/d/yyyy"), "1/1/1900");
+}
