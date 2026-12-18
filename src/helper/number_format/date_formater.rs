@@ -57,7 +57,19 @@ const DATE_FORMAT_REPLACEMENTS_24: &[(&str, &str)] = &[("hh", "%H"), ("h", "%-H"
 
 const DATE_FORMAT_REPLACEMENTS_12: &[(&str, &str)] = &[("hh", "%I"), ("h", "%-I")];
 
+/// The last serial Excel prints as a date (9999-12-31).
+const MAX_DATE_SERIAL: f64 = 2_958_465.0;
+
+/// What Excel prints for a date serial it cannot show: a "#" fill, which the
+/// renderer widens to the cell.
+pub(crate) const DATE_OUT_OF_RANGE: &str = "########";
+
 pub(crate) fn format_as_date<'input>(value: &f64, format: &'input str) -> Cow<'input, str> {
+    // Excel prints a "#" fill for a serial outside 0..=2958465 (and the
+    // date arithmetic below would overflow on very large ones).
+    if !value.is_finite() || *value < 0.0 || *value >= MAX_DATE_SERIAL + 1.0 {
+        return Cow::Borrowed(DATE_OUT_OF_RANGE);
+    }
     let format = Cow::Borrowed(format);
 
     // strip off first part containing e.g. [$-F800] or [$USD-409]

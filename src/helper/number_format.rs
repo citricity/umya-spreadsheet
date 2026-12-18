@@ -498,3 +498,14 @@ fn test_to_formatted_string_zero_section_with_only_escaped_literals() {
     assert_eq!("-", to_formatted_string("0", format));
     assert_eq!("", to_formatted_string("0", "0;-0;"));
 }
+
+#[test]
+fn test_out_of_range_date_serials_print_hashes() {
+    // Excel's dates end at 9999-12-31 (serial 2958465) and start at 0; any
+    // other serial under a date format prints a "#" fill.
+    assert_eq!(to_formatted_string("2958465", "yyyy-mm-dd"), "9999-12-31");
+    assert_eq!(to_formatted_string("2958466", "yyyy-mm-dd"), "########");
+    assert_eq!(to_formatted_string("1000000000", "m/d/yy;@"), "########");
+    assert_eq!(to_formatted_string("1e300", "m/d/yy;@"), "########");
+    assert_eq!(to_formatted_string("-5", "yyyy-mm-dd"), "########");
+}
