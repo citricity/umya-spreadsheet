@@ -21,8 +21,9 @@ pub fn read<R: io::Read + io::Seek>(
             return Err(e.into());
         }
     });
-    let mut reader =
-        Reader::from_reader(super::spreadsheet_namespace::SpreadsheetNamespaceReader::new(r));
+    let mut reader = Reader::from_reader(
+        super::spreadsheet_namespace::SpreadsheetNamespaceReader::resolving_alternate_content(r),
+    );
     reader.config_mut().trim_text(true);
 
     let theme = spreadsheet.get_theme().clone();

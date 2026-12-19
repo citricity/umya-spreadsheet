@@ -2,11 +2,23 @@ use std::io::{self, BufRead, Read};
 
 use quick_xml::{
     events::{BytesEnd, BytesStart, Event},
-    name::{Namespace, ResolveResult},
+    name::{Namespace, QName, ResolveResult},
     NsReader, Writer,
 };
 
-use crate::helper::const_str::{SHEET_MAIN_NS, SHEET_MAIN_STRICT_NS};
+use crate::helper::const_str::{MC_NS, SHEET_MAIN_NS, SHEET_MAIN_STRICT_NS};
+
+/// Namespaces a stylesheet's `mc:Choice Requires` may name that Excel
+/// understands: SpreadsheetML itself and Microsoft's own extensions to it.
+const UNDERSTOOD_NAMESPACES: &[&str] = &[
+    SHEET_MAIN_NS,
+    SHEET_MAIN_STRICT_NS,
+    "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main",
+    "http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac",
+    "http://schemas.microsoft.com/office/spreadsheetml/2010/11/main",
+    "http://schemas.microsoft.com/office/spreadsheetml/2014/revision",
+    "http://schemas.microsoft.com/office/spreadsheetml/2015/02/main",
+];
 
 /// Supplies the legacy readers of `SpreadsheetML` parts (worksheets, the
 /// workbook, the shared string table and the stylesheet) with their unqualified element names
@@ -30,6 +42,98 @@ pub(super) struct SpreadsheetNamespaceReader<R> {
     position: usize,
     finished: bool,
     held_start: Option<BytesStart<'static>>,
+    /// Set when `mc:AlternateContent` is resolved here (see
+    /// [`Self::resolving_alternate_content`]).
+    alternate_content: Option<AlternateContent>,
+}
+
+/// Markup Compatibility state while resolving `mc:AlternateContent`.
+#[derive(Default)]
+struct AlternateContent {
+    /// One entry per open `mc:AlternateContent`: whether a branch of it has
+    /// been taken already.
+    open: Vec<bool>,
+    /// Depth inside a branch being skipped; 0 when none is.
+    skip_depth: usize,
+}
+
+impl AlternateContent {
+    /// Handle `event` as Markup Compatibility processing sees it: `true` when
+    /// it is consumed here (a wrapper or part of a dropped branch) and must
+    /// not reach the reader. `is_mc` says whether the event's element is in
+    /// the Markup Compatibility namespace; `understood` whether a `Choice`
+    /// requires only namespaces Excel understands.
+    fn consume(
+        &mut self,
+        is_mc: bool,
+        event: &Event<'_>,
+        understood: impl Fn(&BytesStart<'_>) -> bool,
+    ) -> bool {
+        if self.skip_depth > 0 {
+            match event {
+                Event::Start(_) => self.skip_depth += 1,
+                Event::End(_) => self.skip_depth -= 1,
+                _ => {}
+            }
+            return true;
+        }
+        if !is_mc {
+            return false;
+        }
+        match event {
+            Event::Start(element) => match element.local_name().as_ref() {
+                b"AlternateContent" => self.open.push(false),
+                branch @ (b"Choice" | b"Fallback") => {
+                    let taken = self.open.last().copied().unwrap_or(true);
+                    if !taken && (branch == b"Fallback" || understood(element)) {
+                        if let Some(last) = self.open.last_mut() {
+                            *last = true;
+                        }
+                    } else {
+                        self.skip_depth = 1;
+                    }
+                }
+                _ => return false,
+            },
+            Event::End(element) => match element.local_name().as_ref() {
+                b"AlternateContent" => {
+                    self.open.pop();
+                }
+                b"Choice" | b"Fallback" => {}
+                _ => return false,
+            },
+            Event::Empty(element) => match element.local_name().as_ref() {
+                b"AlternateContent" | b"Choice" | b"Fallback" => {}
+                _ => return false,
+            },
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// Whether every prefix in a `Choice`'s `Requires` is bound, where the
+/// `Choice` stands, to a namespace Excel understands.
+fn choice_is_understood(
+    resolver: &quick_xml::name::NamespaceResolver,
+    element: &BytesStart<'_>,
+) -> bool {
+    let Ok(Some(requires)) = element.try_get_attribute("Requires") else {
+        return false;
+    };
+    let Ok(requires) = std::str::from_utf8(&requires.value) else {
+        return false;
+    };
+    let mut prefixes = requires.split_ascii_whitespace().peekable();
+    prefixes.peek().is_some()
+        && prefixes.all(|prefix| {
+            // `Prefix` has no public constructor: take it from a name.
+            let name = format!("{prefix}:_");
+            let resolved = resolver.resolve_prefix(QName(name.as_bytes()).prefix(), false);
+            UNDERSTOOD_NAMESPACES
+                .iter()
+                .any(|uri| resolved == ResolveResult::Bound(Namespace(uri.as_bytes())))
+        })
 }
 
 impl<R: BufRead> SpreadsheetNamespaceReader<R> {
@@ -41,6 +145,21 @@ impl<R: BufRead> SpreadsheetNamespaceReader<R> {
             position: 0,
             finished: false,
             held_start: None,
+            alternate_content: None,
+        }
+    }
+
+    /// Like [`Self::new`], but also resolves Markup Compatibility
+    /// `mc:AlternateContent` the way Excel does: the first `mc:Choice` whose
+    /// `Requires` names only namespaces Excel understands is read, otherwise
+    /// the `mc:Fallback`, and the other branches are dropped, with the
+    /// wrappers themselves. Without this both branches reach the reader, so a
+    /// stylesheet wrapping its `xf`s or `font`s that way (Hancom Office does)
+    /// gets each one twice and every later index points at the wrong style.
+    pub(super) fn resolving_alternate_content(source: R) -> Self {
+        Self {
+            alternate_content: Some(AlternateContent::default()),
+            ..Self::new(source)
         }
     }
 
@@ -57,6 +176,20 @@ impl<R: BufRead> SpreadsheetNamespaceReader<R> {
         let is_spreadsheet = [SHEET_MAIN_NS, SHEET_MAIN_STRICT_NS]
             .iter()
             .any(|uri| namespace == ResolveResult::Bound(Namespace(uri.as_bytes())));
+        let is_mc = namespace == ResolveResult::Bound(Namespace(MC_NS.as_bytes()));
+        // Owned, so the namespace resolver can be asked about prefixes below.
+        let foreign_namespace: Option<Vec<u8>> = match namespace {
+            ResolveResult::Bound(Namespace(uri)) if !is_spreadsheet => Some(uri.to_vec()),
+            _ => None,
+        };
+        if let Some(state) = self.alternate_content.as_mut() {
+            let resolver = self.reader.resolver();
+            if state.consume(is_mc, &event, |element| {
+                choice_is_understood(resolver, element)
+            }) {
+                return Ok(());
+            }
+        }
         let event = match event {
             Event::Start(mut element) if is_spreadsheet && element.name().prefix().is_some() => {
                 let name = element.local_name().as_ref().to_vec();
@@ -74,35 +207,29 @@ impl<R: BufRead> SpreadsheetNamespaceReader<R> {
                 Event::End(BytesEnd::new(name))
             }
             Event::Start(mut element)
-                if !is_spreadsheet
-                    && matches!(namespace, ResolveResult::Bound(_))
-                    && element.name().prefix().is_none() =>
+                if foreign_namespace.is_some() && element.name().prefix().is_none() =>
             {
                 let mut name = b"__umya_foreign:".to_vec();
                 name.extend_from_slice(element.local_name().as_ref());
                 element.set_name(&name);
-                if let ResolveResult::Bound(uri) = namespace {
-                    element.push_attribute((b"xmlns:__umya_foreign".as_slice(), uri.as_ref()));
+                if let Some(uri) = &foreign_namespace {
+                    element.push_attribute((b"xmlns:__umya_foreign".as_slice(), uri.as_slice()));
                 }
                 Event::Start(element)
             }
             Event::Empty(mut element)
-                if !is_spreadsheet
-                    && matches!(namespace, ResolveResult::Bound(_))
-                    && element.name().prefix().is_none() =>
+                if foreign_namespace.is_some() && element.name().prefix().is_none() =>
             {
                 let mut name = b"__umya_foreign:".to_vec();
                 name.extend_from_slice(element.local_name().as_ref());
                 element.set_name(&name);
-                if let ResolveResult::Bound(uri) = namespace {
-                    element.push_attribute((b"xmlns:__umya_foreign".as_slice(), uri.as_ref()));
+                if let Some(uri) = &foreign_namespace {
+                    element.push_attribute((b"xmlns:__umya_foreign".as_slice(), uri.as_slice()));
                 }
                 Event::Empty(element)
             }
             Event::End(element)
-                if !is_spreadsheet
-                    && matches!(namespace, ResolveResult::Bound(_))
-                    && element.name().prefix().is_none() =>
+                if foreign_namespace.is_some() && element.name().prefix().is_none() =>
             {
                 let local = std::str::from_utf8(element.local_name().as_ref())
                     .map_err(io::Error::other)?
