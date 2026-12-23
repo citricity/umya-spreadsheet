@@ -155,7 +155,13 @@ impl NumberingFormat {
             .unwrap()
             .parse::<u32>()
             .unwrap();
-        self.format_code = escape::unescape(get_attribute(e, b"formatCode").unwrap().as_str())
+        // Where Excel has a newer form of the code (a locale named by its tag,
+        // `[$-ja-JP-x-gannen]`), `formatCode` is a fallback for older versions
+        // and `x16r2:formatCode16` is what Excel itself uses.
+        let format_code = get_attribute(e, b"x16r2:formatCode16")
+            .or_else(|| get_attribute(e, b"formatCode"))
+            .unwrap();
+        self.format_code = escape::unescape(format_code.as_str())
             .unwrap()
             .to_string()
             .into_boxed_str();
@@ -263,5 +269,19 @@ mod tests {
 
         obj.set_number_format_id(1);
         assert_eq!(obj.get_format_code(), "0");
+    }
+
+    #[test]
+    fn the_newer_format_code_wins_over_its_fallback() {
+        use quick_xml::events::Event;
+        let mut reader = Reader::from_str(
+            r#"<numFmt numFmtId="176" formatCode="[$]e" x16r2:formatCode16="[$-ja-JP]e&quot;y&quot;"/>"#,
+        );
+        let Event::Empty(element) = reader.read_event().unwrap() else {
+            panic!("expected an empty element");
+        };
+        let mut format = NumberingFormat::default();
+        format.set_attributes(&mut reader, &element);
+        assert_eq!(format.get_format_code(), r#"[$-ja-JP]e"y""#);
     }
 }
