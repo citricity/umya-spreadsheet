@@ -452,10 +452,14 @@ impl Cell {
                         );
                         match type_value.as_str() {
                             "str" => {
-                                self.set_value_string_crate(&text);
+                                self.set_value_string_crate(&crate::helper::utils::decode_xstring(
+                                    text,
+                                ));
                             }
+                            // White space around an index, a boolean or a
+                            // number is allowed; Excel reads past it.
                             "s" => {
-                                if let Ok(index) = text.parse::<usize>() {
+                                if let Ok(index) = text.trim().parse::<usize>() {
                                     if let Some(shared_string_item) =
                                         shared_string_table.get_shared_string_item().get(index)
                                     {
@@ -464,12 +468,22 @@ impl Cell {
                                 }
                             }
                             "b" => {
-                                let prm = text == "1";
+                                // xsd:boolean has two spellings.
+                                let prm = matches!(text.trim(), "1" | "true" | "TRUE");
                                 self.set_value_bool_crate(prm);
                             }
                             "e" => {
                                 self.set_error(&text);
                             }
+                            // An ISO 8601 date is the date's serial number.
+                            "d" => match crate::helper::date::serial_from_iso8601(text.trim()) {
+                                Some(serial) => {
+                                    self.set_value_crate(serial.to_string());
+                                }
+                                None => {
+                                    self.set_value_string_crate(&text);
+                                }
+                            },
                             "" | "n" => {
                                 // A number's `<v>` is an xsd:double, which
                                 // allows white space around it
@@ -497,7 +511,9 @@ impl Cell {
                 Ok(Event::End(ref e)) => match e.name().into_inner() {
                     b"is" => {
                         if type_value == "inlineStr" {
-                            self.set_value_string_crate(&string_value);
+                            self.set_value_string_crate(&crate::helper::utils::decode_xstring(
+                                std::mem::take(&mut string_value),
+                            ));
                         }
                     }
                     b"c" => return,
@@ -726,6 +742,42 @@ mod tests {
 
         assert_eq!(cell.get_formula(), r#"A2&" & "&B2"#);
         assert_eq!(cell.get_value(), "R & D");
+    }
+
+    #[test]
+    fn a_boolean_reads_in_either_spelling() {
+        for (value, expected) in [
+            ("1", "TRUE"),
+            ("true", "TRUE"),
+            (" 1 ", "TRUE"),
+            ("0", "FALSE"),
+            ("false", "FALSE"),
+        ] {
+            let cell = read_cell(&format!(r#"<c r="A1" t="b"><v>{value}</v></c>"#));
+            assert_eq!(cell.get_value(), expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn an_iso_date_reads_as_its_serial_number() {
+        for (value, expected) in [
+            ("2015-03-09", 42072.0),
+            ("2015-03-09T12:00:00", 42072.5),
+            ("2015-03-09T06:00:00.000Z", 42072.25),
+        ] {
+            let cell = read_cell(&format!(r#"<c r="A1" t="d"><v>{value}</v></c>"#));
+            assert_eq!(cell.get_value_number(), Some(expected), "{value}");
+        }
+        let cell = read_cell(r#"<c r="A1" t="d"><v>soon</v></c>"#);
+        assert_eq!(cell.get_value(), "soon");
+    }
+
+    #[test]
+    fn cell_text_decodes_its_escaped_characters() {
+        let inline = read_cell(r#"<c r="A1" t="inlineStr"><is><t>a_x000D_b</t></is></c>"#);
+        assert_eq!(inline.get_value(), "a\rb");
+        let cached = read_cell(r#"<c r="A1" t="str"><v>a_x0041_</v></c>"#);
+        assert_eq!(cached.get_value(), "aA");
     }
 
     #[test]

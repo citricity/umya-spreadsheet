@@ -1,4 +1,4 @@
-use chrono::{Duration, NaiveDateTime};
+use chrono::{Duration, NaiveDate, NaiveDateTime};
 
 pub const CALENDAR_WINDOWS_1900: &str = "1900";
 pub const CALENDAR_MAC_1904: &str = "1904";
@@ -78,6 +78,22 @@ pub fn convert_date_mac_1904(
     seconds: i32,
 ) -> f64 {
     convert_date_crate(year, month, day, hours, minutes, seconds, false)
+}
+
+/// The 1900-system serial number of an ISO 8601 date or date and time, as a
+/// `t="d"` cell stores it. Excel leaves a time zone out of account.
+pub(crate) fn serial_from_iso8601(text: &str) -> Option<f64> {
+    let text = text.trim_end_matches('Z');
+    let moment = NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f")
+        .ok()
+        .or_else(|| {
+            NaiveDate::parse_from_str(text, "%Y-%m-%d")
+                .ok()?
+                .and_hms_opt(0, 0, 0)
+        })?;
+    let first_day = NaiveDate::from_ymd_opt(1899, 12, 30)?.and_hms_opt(0, 0, 0)?;
+    let milliseconds = (moment - first_day).num_milliseconds();
+    (milliseconds >= 0).then_some(milliseconds as f64 / 86_400_000.0)
 }
 
 fn convert_date_crate(

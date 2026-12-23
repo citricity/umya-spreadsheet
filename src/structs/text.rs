@@ -36,7 +36,9 @@ impl Text {
     ) {
         let mut buf = Vec::new();
         let text = reader.read_text_into(e.name(), &mut buf).unwrap();
-        self.set_value(crate::helper::utils::unescape_xml_text(&text));
+        self.set_value(crate::helper::utils::decode_xstring(
+            crate::helper::utils::unescape_xml_text(&text),
+        ));
     }
 
     pub(crate) fn write_to(&self, writer: &mut Writer<Cursor<Vec<u8>>>) {

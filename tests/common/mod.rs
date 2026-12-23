@@ -10,9 +10,17 @@ use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 /// `xl/worksheets/sheet1.xml`) for the XML given with it.
 #[allow(dead_code)]
 pub fn workbook_with_parts(parts: &[(&str, &str)]) -> Vec<u8> {
-    let book = umya_spreadsheet::new_file();
+    workbook_with_parts_of(&umya_spreadsheet::new_file(), parts)
+}
+
+/// As [`workbook_with_parts`], starting from `book`'s own parts.
+#[allow(dead_code)]
+pub fn workbook_with_parts_of(
+    book: &umya_spreadsheet::Spreadsheet,
+    parts: &[(&str, &str)],
+) -> Vec<u8> {
     let mut original = Vec::new();
-    writer::xlsx::write_writer(&book, &mut original).unwrap();
+    writer::xlsx::write_writer(book, &mut original).unwrap();
     let mut input = ZipArchive::new(Cursor::new(original)).unwrap();
     let mut output = ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..input.len() {
